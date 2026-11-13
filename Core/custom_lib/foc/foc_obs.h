@@ -16,9 +16,11 @@
  *     ω̂ = Kp·εn + ∫Ki·εn dt      （εn = ε/|E|，与转速无关）
  *     θ̂ = ∫ω̂ dt
  *
- * 为什么不用经典滑模观测器（SMO）：
+ * 为什么默认不用经典滑模观测器（SMO）：
  *     SMO 的离散稳定条件 Ts/L · k/φ < 2，而滑动条件要求 k > |E|max。
- *     本机 Ts/L = 1.25，两个条件在 k>1.4V 时无法同时满足，会抖振发散。
+ *     本机 20kHz 下 Ts/L = 2.5，两个条件在 k > |E| 时很难同时满足，抖振较大。
+ *     但 SMO 对 R 误差不敏感，所以保留为可选项（见 foc_obs_ops_t 多态接口），
+ *     可通过 `OBS` 命令在运行时切换对比。
  */
 
 #ifndef __FOC_OBS_H__
@@ -81,6 +83,37 @@ float FOC_OBS_GetEmfHz(void);
 
 /** 观测器是否已锁定：1 = 反电势足够大且 PLL 相位误差收敛 */
 uint8_t FOC_OBS_IsLocked(void);
+
+/* ================================================================== */
+/*       观测器实现多态：所有算法实现同一组操作，可运行时切换        */
+/* ================================================================== */
+
+typedef struct
+{
+    const char *name;                       /* 显示名，STATUS 里能看到 */
+
+    void    (*init)(void);
+    void    (*reset)(float theta0);
+    void    (*update)(float Va, float Vb, float Ia, float Ib);
+    void    (*set_rl)(float R, float L);
+    void    (*set_omega_ff)(float w);
+
+    float   (*get_theta)(void);
+    float   (*get_omega)(void);
+    float   (*get_emf)(void);
+    float   (*get_emf_hz)(void);
+    uint8_t (*is_locked)(void);
+} foc_obs_ops_t;
+
+/** 实现 A：电压模型反电势 + 归一化 PLL（含频率前馈）—— 已验证可用 */
+extern const foc_obs_ops_t FOC_OBS_OPS_VPLL;
+
+/** 切换观测器实现。切换时会调用新实现的 init()，清掉旧积分。
+ *  注意：不要在电机高速运行时随机切换，先 STOP 或降速。 */
+void FOC_OBS_Select(const foc_obs_ops_t *ops);
+
+/** 当前观测器实现（用于 STATUS 显示名字） */
+const foc_obs_ops_t *FOC_OBS_GetOps(void);
 
 #ifdef __cplusplus
 }

@@ -105,7 +105,8 @@ static void Debug_StatusDump(void)
            (int)(foc->Iq_ref * 1000.0f),
            (int)(foc->Iq * 1000.0f),
            (int)(foc->Id * 1000.0f));
-    printf("obs locked=%u theta=%dmrad omega=%dmrad/s emf=%dmV emfHz=%dmHz sens=%u auto=%u sw=%dmHz\r\n",
+    printf("obs[%s] locked=%u theta=%dmrad omega=%dmrad/s emf=%dmV emfHz=%dmHz sens=%u auto=%u sw=%dmHz\r\n",
+           (FOC_OBS_GetOps() != NULL) ? FOC_OBS_GetOps()->name : "?",
            (unsigned)FOC_OBS_IsLocked(),
            (int)(FOC_OBS_GetTheta() * 1000.0f),
            (int)(FOC_OBS_GetOmega() * 1000.0f),
