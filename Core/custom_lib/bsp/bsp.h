@@ -49,6 +49,11 @@ void BSP_SetSwitchHz(float hz);
  *  I/f 开环从静止启动时，斜坡太快（>1 Hz/s）转子跟不上就会失步，
  *  表现为“电机在转但转速远低于指令、反电势很小”。 */
 void BSP_SetRamp(float hz_per_s);
+
+/** 开启速度环，目标电频率 [Hz]。
+ *  只在无感闭环模式下生效（Ⅰ/f 下转速由频率指令决定，不需要外环）。
+ *  @retval 1 = 已开启；0 = 当前不在无感模式，被拒绝 */
+uint8_t BSP_SetSpeedTarget(float hz);
 /** 手动强制切换：1 = 切到观测器角度（需已锁定），0 = 回 I/f */
 void BSP_ForceSensorless(uint8_t en);
 

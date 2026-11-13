@@ -105,6 +105,10 @@ static void Debug_StatusDump(void)
            (int)(foc->Iq_ref * 1000.0f),
            (int)(foc->Iq * 1000.0f),
            (int)(foc->Id * 1000.0f));
+    printf("spdloop en=%u tgt=%dmHz intg=%dmA\r\n",
+           (unsigned)foc->speed_loop_en,
+           (int)(foc->speed_target_hz * 1000.0f),
+           (int)(foc->speed_intg * 1000.0f));
     printf("obs[%s] locked=%u theta=%dmrad omega=%dmrad/s emf=%dmV emfHz=%dmHz sens=%u auto=%u sw=%dmHz\r\n",
            (FOC_OBS_GetOps() != NULL) ? FOC_OBS_GetOps()->name : "?",
            (unsigned)FOC_OBS_IsLocked(),
@@ -125,7 +129,13 @@ static void Debug_StatusDump(void)
         float dth = FOC_OBS_GetTheta() - foc->theta_if;
         while (dth >   3.14159265f) { dth -= 6.28318530f; }
         while (dth <  -3.14159265f) { dth += 6.28318530f; }
-        printf("dth=%dmrad (switch needs |dth|<900)\r\n", (int)(dth * 1000.0f));
+        printf("dth=%dmrad (needs |dth|<%dmrad) blend=%u cool=%u freqIF=%dmHz iqIF=%dmA\r\n",
+               (int)(dth * 1000.0f),
+               (int)(FOC_OBS_SWITCH_DTH * 1000.0f),
+               (unsigned)foc->blend_cnt,
+               (unsigned)foc->sw_cool,
+               (int)(foc->freq_if * 1000.0f),
+               (int)(foc->iq_if * 1000.0f));
     }
     printf("==============\r\n");
 }
@@ -410,6 +420,15 @@ static void Debug_CommandTask(void)
         phi = strtof(p, &p);
         FOC_OBS_SMO_SetParam(k, phi);
         printf("SMO k=%dmV phi=%dmA\r\n", (int)(k * 1000.0f), (int)(phi * 1000.0f));
+    }
+    else if (strncmp(line, "SPD", 3U) == 0)
+    {
+        /* SPD <Hz>：开启速度环（仅无感闭环模式生效） */
+        float v = 50.0f;
+        const char *p = line + 3;
+        while (*p == ' ') { p++; }
+        if (*p != '\0') { v = (float)atof(p); }
+        BSP_SetSpeedTarget(v);
     }
     else if (strncmp(line, "STOP", 4U) == 0)
     {

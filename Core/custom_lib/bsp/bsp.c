@@ -186,6 +186,28 @@ void BSP_SetRamp(float hz_per_s)
 }
 
 
+uint8_t BSP_SetSpeedTarget(float hz)
+{
+    FOC_Handle_t *foc = FOC_GetHandle();
+
+    if (hz < 0.0f)   { hz = 0.0f;   }
+    if (hz > 200.0f) { hz = 200.0f; }
+
+    if (foc->sensorless_en == 0U)
+    {
+        printf("Refuse: speed loop needs sensorless (SMO 1, or wait for auto-switch)\r\n");
+        return 0U;
+    }
+
+    foc->speed_target_hz = hz;
+    foc->speed_intg      = foc->Iq_ref_target;   /* 无扰接管：积分初值 = 当前电流 */
+    foc->speed_loop_en   = 1U;
+
+    printf("Speed loop -> %d mHz\r\n", (int)(hz * 1000.0f));
+    return 1U;
+}
+
+
 void BSP_ForceSensorless(uint8_t en)
 {
     FOC_Handle_t *foc = FOC_GetHandle();
@@ -194,7 +216,7 @@ void BSP_ForceSensorless(uint8_t en)
 
     if (en == 0U)
     {
-        foc->sensorless_en = 0U;
+        FOC_ExitSensorless();
         printf("Force IF mode\r\n");
         return;
     }
@@ -206,7 +228,7 @@ void BSP_ForceSensorless(uint8_t en)
         return;
     }
 
-    foc->sensorless_en = 1U;
+    FOC_EnterSensorless();
     printf("Force sensorless mode\r\n");
 }
 

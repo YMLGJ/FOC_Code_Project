@@ -113,8 +113,13 @@ void FOC_OBS_AngleUpdate(foc_obs_angle_t *s, float Ea, float Eb)
     }
     else
     {
+        /* 泄漏式计数：单个坏拍不清零。
+         * 原本是“一坏就清零”，但 eps_n 在 20kHz 下有 ±0.1 的采样噪声，
+         * 连续 2000 拍全部 OK 几乎不可能 → locked 永远振摄在 0/1。
+         * 现在允许最多 1/8 的坏拍。 */
+        if (s->ok_cnt > 8U) { s->ok_cnt -= 8U; }
+        else                { s->ok_cnt  = 0U; }
         if (s->bad_cnt < 60000U) { s->bad_cnt++; }
-        s->ok_cnt = 0U;
     }
 
     s->locked = (s->ok_cnt >= OBS_ANG_LOCK_CYCLES) ? 1U : 0U;
