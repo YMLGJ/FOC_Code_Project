@@ -29,12 +29,17 @@ extern "C" {
 #define FOC_ISR_PERIOD_US       50u         /* 中断周期 = 1/20000 = 50us    */
 
 /* 速度环整定（只在无感闭环模式生效）
- * 反馈 = ω̂/2π，输出 = Iq_ref_target。
- * 实测空载 2A 约 15Hz/s 加速度 → 被控对象增益 K ≈ 15 Hz/s/A。
- * 取 Kp = 0.30 A/Hz（1Hz 误差给 0.45A，约 0.2s 时间常数），
- * Ki = 2.0 A/(Hz·s) 消静差。 */
-#define FOC_SPEED_KP            0.30f       /* [A/Hz]        */
-#define FOC_SPEED_KI            2.00f       /* [A/(Hz·s)]    */
+ * 反馈 = ω̂/2π（PLL 锁频，实测与过零法一致），输出 Iq_ref_target。
+ * 被控对象实测约 150 Hz/s/A（150Hz/3A 下 300ms 内 150→258Hz）。
+ * ω_c = Kp·K ≈ 0.15×150 ≈ 22rad/s（3.5Hz），零点 Ki/Kp ≈ 6.7rad/s，
+ * 比观测器带宽(80rad/s)低很多，不会和 PLL 打架。 */
+#define FOC_SPEED_KP            0.15f       /* [A/Hz]        */
+#define FOC_SPEED_KI            1.00f       /* [A/(Hz·s)]    */
+
+/* 切无感要求的最小反电势幅值。
+ * 60Hz 时 |E| 只有 0.2~0.3V，和死区误差(0.23V)同量级，角度不可信；
+ * 120Hz 以上 |E| > 0.5V 才有意义。 */
+#define FOC_OBS_SWITCH_EMF_MIN  0.25f       /* [V] */
 
 /* I/f → 无感 的角度软过渡：
  * 实测 I/f 下负载角可达 68°，且这个角由物理（转矩/负载）决定，

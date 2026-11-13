@@ -190,20 +190,27 @@ uint8_t BSP_SetSpeedTarget(float hz)
 {
     FOC_Handle_t *foc = FOC_GetHandle();
 
-    if (hz < 0.0f)   { hz = 0.0f;   }
-    if (hz > 200.0f) { hz = 200.0f; }
+    if (hz < 0.5f)   { hz = 0.5f;   }
+    if (hz > 300.0f) { hz = 300.0f; }
 
-    if (foc->sensorless_en == 0U)
+    if (foc->sensorless_en != 0U)
     {
-        printf("Refuse: needs sensorless (SMO 1, or wait for auto-switch)\r\n");
-        return 0U;
+        /* 无感模式：改速度环目标（速度环用 ω̂/2π 反馈，输出 Iq） */
+        foc->speed_target_hz = hz;
+        printf("Speed target -> %d mHz\r\n", (int)(hz * 1000.0f));
+    }
+    else
+    {
+        /* I/f 模式：转速由频率指令决定，直接改斜坡目标 */
+        foc->target_freq = hz;
+        foc->ramp_rate   = s_ramp_hz_s;
+        if (foc->state == FOC_STATE_RUNNING)
+        {
+            foc->state = FOC_STATE_RAMPING;
+        }
+        printf("I/f speed -> %d mHz\r\n", (int)(hz * 1000.0f));
     }
 
-    /* 无感模式下转速由 speed_target_hz 锚定（前馈 = 2π*speed_target_hz），
-     * 所以这条命令就是"改指令电频率"，不再去动 Iq。 */
-    foc->speed_target_hz = hz;
-
-    printf("Speed target -> %d mHz\r\n", (int)(hz * 1000.0f));
     return 1U;
 }
 

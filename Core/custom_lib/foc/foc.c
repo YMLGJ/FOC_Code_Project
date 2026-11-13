@@ -233,12 +233,14 @@ void FOC_Stop(FOC_Handle_t *foc)
 
 typedef struct
 {
-    float   w;      /* ω̂ [rad/s]      */
-    float   eps;    /* εn (归一化)      */
-    float   emf;    /* |E| [V]         */
+    float   w;      /* ω̂ [rad/s]        */
+    float   eps;    /* εn (归一化)        */
+    float   emf;    /* |E| [V]           */
     float   iqref;  /* Iq_ref_target [A] */
-    float   id;     /* Id [A]          */
-    uint8_t sens;   /* 当拍是否无感     */
+    float   sref;   /* speed_target_hz    */
+    float   sintg;  /* speed_intg [A]    */
+    float   id;     /* Id [A]            */
+    uint8_t sens;   /* 当拍是否无感       */
 } foc_tr_pt_t;
 
 static foc_tr_pt_t s_tr[FOC_TR_N];
@@ -336,6 +338,15 @@ void FOC_TracePrint(void)
         uint16_t k = idxs[i];
         if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
         printf(" %d/%d", (int)(s_tr[k].iqref * 1000.0f), (int)(s_tr[k].id * 1000.0f));
+    }
+    printf("\r\n");
+
+    printf("TRACE spdTgt(mHz)/intg(mA) @same:");
+    for (i = 0U; i < 8U; i++)
+    {
+        uint16_t k = idxs[i];
+        if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
+        printf(" %d/%d", (int)(s_tr[k].sref * 1000.0f), (int)(s_tr[k].sintg * 1000.0f));
     }
     printf("\r\n");
 }
@@ -727,22 +738,35 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     }
 
     /* ---- 速度环（仅无感模式）----
-     * 用观测器 ω̂ 作为反馈（PLL 锁定后即真实转速），输出 Iq_ref_target。
-     * I/f 模式下不要用：那边转速是由频率指令决定的，再加外环会打架。 */
+     * 反馈用 ω̂/2π（无感下 current_freq 就是它，已与过零法核对一致）。
+     * I/f 模式下不能用：那边转速由频率指令直接决定，闭环没意义。
+     *
+     * 反电势太小时（低速）ω̂ 不可信，此时退回开环电流并冻结积分器，
+     * 避免拿假反馈去积分。 */
     if ((foc->speed_loop_en != 0U) && (foc->sensorless_en != 0U))
     {
-        const float dt_s = (float)FOC_ISR_PERIOD_US * 1e-6f;
-        const float err  = foc->speed_target_hz - foc->current_freq;
+        if (FOC_OBS_GetEmf() < FOC_OBS_SWITCH_EMF_MIN)
+        {
+            /* 无信任反馈：保持交接时的开环电流，积分器回到该值 */
+            foc->speed_intg    = foc->iq_if;
+            foc->Iq_ref_target = foc->iq_if;
+        }
+        else
+        {
+            const float dt_s = (float)FOC_ISR_PERIOD_US * 1e-6f;
+            const float err  = foc->speed_target_hz - foc->current_freq;
+            float       iq;
 
-        foc->speed_intg += foc->Ki_s * err * dt_s;
-        if (foc->speed_intg >  FOC_CURRENT_LIMIT_A) { foc->speed_intg =  FOC_CURRENT_LIMIT_A; }
-        if (foc->speed_intg < -FOC_CURRENT_LIMIT_A) { foc->speed_intg = -FOC_CURRENT_LIMIT_A; }
+            foc->speed_intg += foc->Ki_s * err * dt_s;
+            if (foc->speed_intg >  FOC_CURRENT_LIMIT_A) { foc->speed_intg =  FOC_CURRENT_LIMIT_A; }
+            if (foc->speed_intg < -FOC_CURRENT_LIMIT_A) { foc->speed_intg = -FOC_CURRENT_LIMIT_A; }
 
-        float iq = foc->Kp_s * err + foc->speed_intg;
-        if (iq >  FOC_CURRENT_LIMIT_A) { iq =  FOC_CURRENT_LIMIT_A; }
-        if (iq < -FOC_CURRENT_LIMIT_A) { iq = -FOC_CURRENT_LIMIT_A; }
+            iq = foc->Kp_s * err + foc->speed_intg;
+            if (iq >  FOC_CURRENT_LIMIT_A) { iq =  FOC_CURRENT_LIMIT_A; }
+            if (iq < -FOC_CURRENT_LIMIT_A) { iq = -FOC_CURRENT_LIMIT_A; }
 
-        foc->Iq_ref_target = foc->obs_iq_sign * iq;
+            foc->Iq_ref_target = foc->obs_iq_sign * iq;
+        }
     }
 
     /* ---- 电流环或开环电压指令 ---- */
@@ -827,7 +851,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
             const uint8_t cond =
                 (foc->sw_cool == 0U) &&
                 (foc->current_freq >= foc->obs_switch_hz) &&
-                (FOC_OBS_GetEmf() > FOC_OBS_EMF_MIN) &&
+                (FOC_OBS_GetEmf() > FOC_OBS_SWITCH_EMF_MIN) &&
                 (fz > (foc->current_freq - fband)) &&
                 (fz < (foc->current_freq + fband)) &&
                 dth_ok;
@@ -887,12 +911,14 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
         if (++s_tr_tick >= FOC_TR_DECIM)
         {
             s_tr_tick = 0U;
-            s_tr[s_tr_n].w    = FOC_OBS_GetOmega();
-            s_tr[s_tr_n].eps  = g_obs_eps_n;
-            s_tr[s_tr_n].emf  = g_obs_emf_v;
+            s_tr[s_tr_n].w     = FOC_OBS_GetOmega();
+            s_tr[s_tr_n].eps   = g_obs_eps_n;
+            s_tr[s_tr_n].emf   = g_obs_emf_v;
             s_tr[s_tr_n].iqref = foc->Iq_ref_target;
-            s_tr[s_tr_n].id   = foc->Id;
-            s_tr[s_tr_n].sens = foc->sensorless_en;
+            s_tr[s_tr_n].sref  = foc->speed_target_hz;
+            s_tr[s_tr_n].sintg = foc->speed_intg;
+            s_tr[s_tr_n].id    = foc->Id;
+            s_tr[s_tr_n].sens  = foc->sensorless_en;
             s_tr_n++;
 
             if (s_tr_n >= FOC_TR_N)

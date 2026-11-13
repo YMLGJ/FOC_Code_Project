@@ -24,6 +24,7 @@
 #include "foc_obs.h"
 #include "foc_obs_angle.h"   /* 只为切换瞬态诊断导出 g_obs_eps_n / g_obs_emf_v */
 #include "arm_math.h"
+#include <math.h>            /* atan2f */
 
 #define OBS_TWO_PI          6.283185307f
 
@@ -87,8 +88,29 @@ static uint32_t s_zc_ticks = 0U;
 static uint8_t  s_zc_last  = 0U;      /* 0 = 未建立, 1 = Eα>0, 2 = Eα<0 */
 static float    s_emf_hz   = 0.0f;
 
+/* 直接角度测量的状态 */
+static float    s_th_prev   = 0.0f;    /* 上一拍实测角（用于微分） */
+static uint8_t  s_has_meas  = 0U;      /* 0 = 尚未捕获到实测角 */
+
 #define OBS_ZC_WIN_TICKS  10000U      /* 500ms @ 20kHz -> 1Hz 分辨率 */
 #define OBS_ZC_MIN_EMF    0.020f     /* 幅值小于 20mV 不计数（纯噪声） */
+
+/* ===== 直接角度测量（取代积分型 PLL） =====
+ * 原结构：ω̂ = ff + Kp·ε + ∫Ki·ε，θ̂ = ∫ω̂
+ * 致命问题：积分器自己产生频率，而 ε=0 有两个解（θ̂ = θ 或 θ+π）。
+ * 一旦落在 θ+π 这个不稳定平衡点上，ε 会越来越正 → ω̂ 越来越大 → 正反馈自激。
+ * 实测：无感 300ms 内 ω̂ 从 942 升到 1620rad/s，而 |E| 从 526mV 塌到 131mV，
+ * 同时 IqRef 已经给到 -5000mA 满力刹车也压不住 —— 因为反馈量是观测器自己编的。
+ *
+ * 新结构：
+ *   θ_meas = atan2(Eβ, Eα) - π/2        （E 领先转子 90°）
+ *   θ̂     += K·wrap(θ_meas - θ̂)        （一阶跟踪，无积分器）
+ *   ω̂      = LPF(dθ_meas/dt)            （微分 + 低通，频率是被“测”出来的）
+ * θ̂ 永远跟着实测角度走，**从原理上不可能自激跑飞**。 */
+#define OBS_PI            3.1415927f
+#define OBS_HALF_PI       1.5707963f
+#define OBS_ANGLE_K       0.20f      /* 一阶跟踪系数 */
+#define OBS_OMEGA_LPF     0.02f      /* 角速度低通，tau ≈ 2.5ms */
 
 /* ------------------------------------------------------------------ */
 /* ------------------------------------------------------------------ */
@@ -119,6 +141,9 @@ static void vpll_reset(float theta0)
     s_zc_ticks = 0U;
     s_zc_last  = 0U;
     s_emf_hz   = 0.0f;
+
+    s_th_prev  = theta0;
+    s_has_meas = 0U;
 }
 
 static void vpll_set_omega_ff(float w)
@@ -150,37 +175,69 @@ static void vpll_update(float V_a, float V_b, float I_a, float I_b)
     arm_sqrt_f32(s_Ea * s_Ea + s_Eb * s_Eb, &emf);
     s_emf = emf;
 
-    /* 4) PLL 相位误差：ε = |E|·sin(θ - θ̂) */
-    const float c  = arm_cos_f32(s_theta);
-    const float sn = arm_sin_f32(s_theta);
-    const float eps = -s_Ea * c - s_Eb * sn;
-
-    /* 归一化后与转速无关，PLL 增益不需要随速度调整 */
+    /* 4) 直接测角与测速（不再用积分型 PLL） */
     float eps_n = 0.0f;
+
     if (emf > FOC_OBS_EMF_MIN)
     {
-        eps_n = eps / emf;
+        /* E 向量角，减去 90° 得到转子角 */
+        float th_m = atan2f(s_Eb, s_Ea) - OBS_HALF_PI;
+        float d;
+
+        while (th_m >= OBS_TWO_PI) { th_m -= OBS_TWO_PI; }
+        while (th_m <  0.0f)       { th_m += OBS_TWO_PI; }
+
+        if (s_has_meas == 0U)
+        {
+            s_theta    = th_m;      /* 首次捕获：直接对齐 */
+            s_th_prev  = th_m;
+            s_has_meas = 1U;
+        }
+
+        /* 一阶相位跟踪 + 转速前馈。
+         * 只靠 K*d 跟踪旋转量会有稳态滞后 ω·Ts·(1-K)/K：
+         * 150Hz 下 K=0.08 时滞后 0.54rad，导致 eps_n 恒大于锁定阀值。
+         * 加上 ω̂·Ts 的预测项后稳态误差接近 0。 */
+        d = th_m - s_theta;
+        while (d >  OBS_PI) { d -= OBS_TWO_PI; }
+        while (d < -OBS_PI) { d += OBS_TWO_PI; }
+
+        s_theta += (s_omega * OBS_TS) + (OBS_ANGLE_K * d);
+        if (s_theta >= OBS_TWO_PI) { s_theta -= OBS_TWO_PI; }
+        if (s_theta <  0.0f)       { s_theta += OBS_TWO_PI; }
+
+        /* 频率 = 实测角的微分 + 低通（被测量，不是积分出来的） */
+        {
+            float dth_m = th_m - s_th_prev;
+            while (dth_m >  OBS_PI) { dth_m -= OBS_TWO_PI; }
+            while (dth_m < -OBS_PI) { dth_m += OBS_TWO_PI; }
+            s_th_prev = th_m;
+
+            s_omega += OBS_OMEGA_LPF * ((dth_m / OBS_TS) - s_omega);
+            if (s_omega >  OBS_OMEGA_MAX) { s_omega =  OBS_OMEGA_MAX; }
+            if (s_omega < -OBS_OMEGA_MAX) { s_omega = -OBS_OMEGA_MAX; }
+        }
+
+        /* eps_n ≈ sin(d)，幅值限制在 ±1，供锁定判据使用 */
+        eps_n = d * 0.6366198f;               /* 2/π */
         if (eps_n >  1.0f) { eps_n =  1.0f; }
         if (eps_n < -1.0f) { eps_n = -1.0f; }
     }
-    /* 反电势太小（转速太低）时 eps_n = 0，PLL 保持当前速度自由滑行 */
+    else
+    {
+        /* 反电势太小：没有可信测量，频率用前馈、角度自由推进 */
+        s_omega = s_omega_ff;
+        s_theta += s_omega * OBS_TS;
+        while (s_theta >= OBS_TWO_PI) { s_theta -= OBS_TWO_PI; }
+        while (s_theta <  0.0f)       { s_theta += OBS_TWO_PI; }
+
+        s_has_meas = 0U;        /* 下次有信号时重新捕获 */
+        s_th_prev  = s_theta;
+    }
 
     /* 诊断用（切换瞬态轨迹），不影响控制 */
     g_obs_eps_n = eps_n;
     g_obs_emf_v = emf;
-
-    s_intg += OBS_PLL_KI * eps_n * OBS_TS;
-    if (s_intg >  600.0f) { s_intg =  600.0f; }
-    if (s_intg < -600.0f) { s_intg = -600.0f; }
-
-    /* ω̂ = 前馈 + 比例修正 + 积分修正 */
-    s_omega = s_omega_ff + OBS_PLL_KP * eps_n + s_intg;
-    if (s_omega >  OBS_OMEGA_MAX) { s_omega =  OBS_OMEGA_MAX; }
-    if (s_omega < -OBS_OMEGA_MAX) { s_omega = -OBS_OMEGA_MAX; }
-
-    s_theta += s_omega * OBS_TS;
-    while (s_theta >= OBS_TWO_PI) { s_theta -= OBS_TWO_PI; }
-    while (s_theta <  0.0f)       { s_theta += OBS_TWO_PI; }
 
     /* 4.5) 过零法测真实电频率（与模型无关，转子不转就是 0） */
     if ((emf > OBS_ZC_MIN_EMF) || (s_Eb > OBS_ZC_MIN_EMF) || (s_Eb < -OBS_ZC_MIN_EMF))
