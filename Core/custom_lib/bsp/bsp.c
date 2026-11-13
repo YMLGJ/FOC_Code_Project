@@ -195,15 +195,15 @@ uint8_t BSP_SetSpeedTarget(float hz)
 
     if (foc->sensorless_en == 0U)
     {
-        printf("Refuse: speed loop needs sensorless (SMO 1, or wait for auto-switch)\r\n");
+        printf("Refuse: needs sensorless (SMO 1, or wait for auto-switch)\r\n");
         return 0U;
     }
 
+    /* 无感模式下转速由 speed_target_hz 锚定（前馈 = 2π*speed_target_hz），
+     * 所以这条命令就是"改指令电频率"，不再去动 Iq。 */
     foc->speed_target_hz = hz;
-    foc->speed_intg      = foc->Iq_ref_target;   /* 无扰接管：积分初值 = 当前电流 */
-    foc->speed_loop_en   = 1U;
 
-    printf("Speed loop -> %d mHz\r\n", (int)(hz * 1000.0f));
+    printf("Speed target -> %d mHz\r\n", (int)(hz * 1000.0f));
     return 1U;
 }
 

@@ -12,7 +12,6 @@
 
 extern volatile uint8_t g_foc_event_flag;
 #define FOC_EVENT_RAMP_DONE  0x01
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,30 +29,28 @@ extern "C" {
 #define FOC_ISR_PERIOD_US       50u         /* 中断周期 = 1/20000 = 50us    */
 
 /* 速度环整定（只在无感闭环模式生效）
- * 反馈量 = 观测器 ω̂ / 2π（PLL 锁定后即真实转速），输出 Iq_ref_target。
- * 实测：空载下 2A 对应约 15Hz/s 加速度（50Hz → 158Hz 只用了数秒）。
- * 原 0.02/0.30 太慢：切过去时 Iq 还是 2A，电机立刻加速跑飞，
- * 200ms 内就失锁退回 I/f，所以看起来“自动切换永远不成功”。
- * 现在 Kp 让 1Hz 误差约给出 0.2A（≈0.3s 时间常数），Ki 负责消静差。 */
-#define FOC_SPEED_KP            0.20f       /* [A/Hz]        */
-#define FOC_SPEED_KI            1.50f       /* [A/(Hz·s)]    */
+ * 反馈 = ω̂/2π，输出 = Iq_ref_target。
+ * 实测空载 2A 约 15Hz/s 加速度 → 被控对象增益 K ≈ 15 Hz/s/A。
+ * 取 Kp = 0.30 A/Hz（1Hz 误差给 0.45A，约 0.2s 时间常数），
+ * Ki = 2.0 A/(Hz·s) 消静差。 */
+#define FOC_SPEED_KP            0.30f       /* [A/Hz]        */
+#define FOC_SPEED_KI            2.00f       /* [A/(Hz·s)]    */
 
 /* I/f → 无感 的角度软过渡：
  * 实测 I/f 下负载角可达 68°，且这个角由物理（转矩/负载）决定，
  * 靠“推动 theta_if”是永远对不齐的 —— 转子会跟着定子磁场走，负载角不变。
  * 所以改为：切换瞬间记录角度差，在 50ms 内平滑消掉，做到无冲击移交。 */
 #define FOC_OBS_SWITCH_DTH      1.80f       /* |dth| 平滑值小于此值才允许切换 [rad] */
-#define FOC_OBS_BLEND_TICKS     1000U       /* 软过渡 1000 拍 = 50ms @20kHz */
+#define FOC_OBS_BLEND_TICKS     6000U       /* 软过渡 6000 拍 = 300ms @20kHz */
 
 /* 退回 I/f 后的重切冷却：防止“切换↔退回”来回振动。 */
 #define FOC_OBS_COOLDOWN_TICKS  10000U      /* 10000 拍 = 500ms @20kHz */
 
-/* 无感跑飞保护：恒定 Iq 驱动一个空载电机，即使观测器完全准确，
- * 电机也会一直加速（没有任何东西在限制转速）。一旦观测角有极小偏置，
- * 这个加速会变成真正的跑飞。所以只要实测频率超出 I/f 锁存值的
- * 30% + 5Hz，立刻退回 I/f。 */
-#define FOC_OBS_RUNAWAY_RATIO   1.30f
-#define FOC_OBS_RUNAWAY_HZ      5.0f
+/* 无感跑飞保护：现在无感模式下频率前馈锚在 speed_target_hz 上，
+ * 真正的跑飞已经不可能发生，这个门限只当最后的保险网，不要设太紧，
+ * 否则切换瞬间 PLL 建积分器时的正常过冲会被误判。 */
+#define FOC_OBS_RUNAWAY_RATIO   2.00f
+#define FOC_OBS_RUNAWAY_HZ      20.0f
 
 /* 失锁宽容：刚切过去时 PLL 还要建立积分器，头几百毫秒 eps 偏大是正常的。
  * 200ms 就退回太急（实测每次都在 200ms 的时间点上被打回 I/f）。 */
@@ -176,6 +173,19 @@ typedef struct
     float    theta_blend;       /* 切换瞬间的角度差偏置 [rad]     */
     uint16_t blend_cnt;         /* 剩余过渡拍数，0 = 完成         */
 
+    /* 观测角偏置（仅无感模式生效）。
+     * PLL 的 ε=0 有两个解：θ̂ = θ_rotor 或 θ̂ = θ_rotor+π，
+     * 靠 ε 无法分辨（经典 180° 分支歧义）。实测疑似落在错误分支：
+     * Iq 给负值时电机反而加速。用 OBSOFF <mrad> 在线 A/B。 */
+    float    obs_theta_off;
+
+    /* 无感模式下 Iq 指令的符号（+1/-1）。
+     * 实测 OBSOFF=0 时换向好（|E| 高）但转矩反向：
+     * Iq 给 -5A 反而从 150Hz 加速到 258Hz。
+     * 说明观测器锁到的是 q 轴反方向（换向依然垂直，所以 |E| 不塌）。
+     * 用 IQSIGN <1|-1> 在线 A/B。 */
+    float    obs_iq_sign;
+
     /* ---- I/f 参数锁存（退回 I/f 时用）----
      * current_freq 在无感模式下会被写成 ω̂/2π。如果不锁存原 I/f 值，
      * 退回 I/f 时就会把 ω̂ 的偏差当成指令频率 → 当前馈喂回 PLL →
@@ -185,6 +195,13 @@ typedef struct
     uint32_t sw_cool;           /* 重切冷却倒数，0 = 允许切换     */
     uint32_t sw_ok_cnt;         /* 切换条件驻留计数（主判据）     */
     float    dth_f;             /* dth 的一阶平滑值（去观测抖动） */
+
+    /* ---- 切换诊断计数 ---- */
+    uint16_t sw_cnt;            /* 成功切入无感的次数        */
+    uint16_t exit_lost;         /* 因失锁退回的次数          */
+    uint16_t exit_run;          /* 因跑飞保护退回的次数      */
+    float    exit_fhat;         /* 最近一次退出时的 ω̂/2π [Hz] */
+    float    exit_dth;          /* 最近一次退出时的 dth [rad]   */
 
 } FOC_Handle_t;
 
@@ -220,6 +237,12 @@ void FOC_EnterSensorless(void);
 
 /** 退回 I/f 开环（频率/Iq 恢复为锁存值，并启动重切冷却） */
 void FOC_ExitSensorless(void);
+
+/* ---- 切换瞬态诊断（只用于 DEBUG）----
+ * FOC_EnterSensorless() 会自动布防，录 300ms 的 ω̂/εn/|E|/Id。
+ * FOC_TraceReady() 在主循环轮询，为 1 时调 FOC_TracePrint() 输出汇总。 */
+uint8_t FOC_TraceReady(void);
+void    FOC_TracePrint(void);
 
 /** 强拖迭代 —— 每个 PWM 周期调用一次（由 TIM1 更新中断触发） */
 void FOC_ForcedRotation_ISR(FOC_Handle_t *foc);

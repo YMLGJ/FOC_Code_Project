@@ -136,6 +136,13 @@ static void Debug_StatusDump(void)
                (unsigned)foc->sw_cool,
                (int)(foc->freq_if * 1000.0f),
                (int)(foc->iq_if * 1000.0f));
+        printf("sw=n%u dwell=%u  exit lost=%u run=%u  lastExit fhat=%dmHz dth=%dmrad\r\n",
+               (unsigned)foc->sw_cnt,
+               (unsigned)foc->sw_ok_cnt,
+               (unsigned)foc->exit_lost,
+               (unsigned)foc->exit_run,
+               (int)(foc->exit_fhat * 1000.0f),
+               (int)(foc->exit_dth * 1000.0f));
     }
     printf("==============\r\n");
 }
@@ -288,6 +295,39 @@ static void Debug_CommandTask(void)
             v = (float)atof(p);
         }
         BSP_SetSwitchHz(v);
+    }
+    else if (strncmp(line, "OBSOFF", 6U) == 0)
+    {
+        /* OBSOFF <mrad>  无感模式下给观测角加一个固定偏置，用于验证
+         * PLL 的 180° 分支歧义（正常应为 0，试 3142 即为翻转 180°）。 */
+        float v = 0.0f;
+        const char *p = line + 6;
+        while (*p == ' ')
+        {
+            p++;
+        }
+        if (*p != '\0')
+        {
+            v = (float)atof(p);
+        }
+        FOC_GetHandle()->obs_theta_off = v * 0.001f;
+        printf("Obs theta offset = %d mrad\r\n", (int)v);
+    }
+    else if (strncmp(line, "IQSIGN", 6U) == 0)
+    {
+        /* IQSIGN <1|-1>  无感模式下 Iq 指令的符号 */
+        float v = 1.0f;
+        const char *p = line + 6;
+        while (*p == ' ')
+        {
+            p++;
+        }
+        if (*p != '\0')
+        {
+            v = (float)atof(p);
+        }
+        FOC_GetHandle()->obs_iq_sign = (v < 0.0f) ? -1.0f : 1.0f;
+        printf("Obs Iq sign = %d\r\n", (int)FOC_GetHandle()->obs_iq_sign);
     }
     else if (strncmp(line, "RAMP", 4U) == 0)
     {
@@ -447,6 +487,12 @@ static void Debug_CommandTask(void)
 void Debug_Task(void)
 {
     g_main_loop_count++;
+
+    /* 切换瞬态轨迹录满后，在这里把汇总打出来（不在中断里 printf） */
+    if (FOC_TraceReady() != 0U)
+    {
+        FOC_TracePrint();
+    }
 
     Debug_CommandTask();
 

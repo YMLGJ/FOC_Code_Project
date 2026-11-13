@@ -22,6 +22,7 @@
  */
 
 #include "foc_obs.h"
+#include "foc_obs_angle.h"   /* 只为切换瞬态诊断导出 g_obs_eps_n / g_obs_emf_v */
 #include "arm_math.h"
 
 #define OBS_TWO_PI          6.283185307f
@@ -163,6 +164,10 @@ static void vpll_update(float V_a, float V_b, float I_a, float I_b)
         if (eps_n < -1.0f) { eps_n = -1.0f; }
     }
     /* 反电势太小（转速太低）时 eps_n = 0，PLL 保持当前速度自由滑行 */
+
+    /* 诊断用（切换瞬态轨迹），不影响控制 */
+    g_obs_eps_n = eps_n;
+    g_obs_emf_v = emf;
 
     s_intg += OBS_PLL_KI * eps_n * OBS_TS;
     if (s_intg >  600.0f) { s_intg =  600.0f; }

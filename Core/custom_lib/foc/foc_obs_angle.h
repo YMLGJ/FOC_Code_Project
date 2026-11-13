@@ -21,6 +21,11 @@
 extern "C" {
 #endif
 
+/* ---- 诊断：最近一次的归一化相位误差 εn 与反电势幅值 |E| ----
+ * 切换瞬态分析用。定义在 foc_obs_angle.c，由 foc.c 的 TRACE 读取。 */
+extern volatile float g_obs_eps_n;
+extern volatile float g_obs_emf_v;
+
 /* ---- 共享整定参数（20 kHz 下） ---- */
 #define OBS_ANG_TS            50.0e-6f    /* 与 FOC_ISR_PERIOD_US 一致 */
 #define OBS_ANG_OMEGA_MAX     5000.0f     /* ω̂ 上下限，≈800Hz 电频率 */

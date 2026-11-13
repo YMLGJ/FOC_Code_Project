@@ -9,6 +9,11 @@
 
 #define ANG_TWO_PI   6.283185307f
 
+/* 诊断用：最近一次的归一化相位误差与反电势幅值。
+ * 只在 DEBUG 阶段使用，用于分析“一切闭环就发散”的原因。 */
+volatile float g_obs_eps_n = 0.0f;
+volatile float g_obs_emf_v = 0.0f;
+
 void FOC_OBS_AngleInit(foc_obs_angle_t *s, float theta0)
 {
     if (s == NULL) { return; }
@@ -61,6 +66,9 @@ void FOC_OBS_AngleUpdate(foc_obs_angle_t *s, float Ea, float Eb)
         if (eps_n < -1.0f) { eps_n = -1.0f; }
     }
     /* 反电势太小时 eps_n = 0，PLL 保持当前速度自由滑行 */
+
+    g_obs_eps_n = eps_n;
+    g_obs_emf_v = emf;
 
     /* ---- 3) PI + 频率前馈 ---- */
     s->intg += OBS_ANG_PLL_KI * eps_n * OBS_ANG_TS;

@@ -6,6 +6,7 @@
 #include "foc.h"
 #include "foc_current.h"
 #include "foc_obs.h"
+#include "foc_obs_angle.h"   /* 切换瞬态诊断用 g_obs_eps_n / g_obs_emf_v */
 #include <string.h>
 #include <stdio.h> 
 #include <math.h>
@@ -82,11 +83,18 @@ void FOC_Init(FOC_Handle_t *foc)
     /* ---- 切换软过渡 + I/f 参数锁存 ---- */
     foc->theta_blend     = 0.0f;
     foc->blend_cnt       = 0U;
+    foc->obs_theta_off   = 0.0f;
+    foc->obs_iq_sign     = 1.0f;
     foc->freq_if         = 0.0f;
     foc->iq_if           = 0.0f;
     foc->sw_cool         = 0U;
     foc->sw_ok_cnt       = 0U;
     foc->dth_f           = 0.0f;
+    foc->sw_cnt          = 0U;
+    foc->exit_lost       = 0U;
+    foc->exit_run        = 0U;
+    foc->exit_fhat       = 0.0f;
+    foc->exit_dth        = 0.0f;
 
     /* 上电先 50%：三相平均 Vbus/2，给自举电容充电 */
     foc->Ta = foc->Tb = foc->Tc = 0.5f;
@@ -158,11 +166,14 @@ void FOC_StartCurrentMode(FOC_Handle_t *foc,
     /* 每次启动都关掉速度环，避免上一次的积分带进来 */
     foc->speed_loop_en   = 0U;
     foc->speed_intg      = 0.0f;
+    foc->speed_target_hz = target_freq_hz;   /* 无感模式下的频率锚点 */
     foc->blend_cnt       = 0U;
     foc->theta_blend     = 0.0f;
     foc->freq_if         = 0.0f;
     foc->iq_if           = iq_ref_a;
     foc->sw_cool         = 0U;
+    foc->sw_ok_cnt       = 0U;
+    foc->dth_f           = 0.0f;
 
     printf("FOC_CurrentMode: %dHz %dmA\r\n",
            (int)target_freq_hz, (int)(iq_ref_a * 1000.0f));
@@ -212,6 +223,124 @@ void FOC_Stop(FOC_Handle_t *foc)
 /* ================================================================== */
 /*              I/f → 无感 切换（统一入口）                           */
 /* ================================================================== */
+
+/* ---- 切换瞬态轨迹（诊断用）----
+ * 切换瞬间的失步发生在几十毫秒内，STATUS 采样(~5Hz)看不到过程。
+ * 这里每 10 拍(0.5ms)记一个点，共 600 点 = 300ms，
+ * 播完后由主循环调用 FOC_TracePrint() 输出汇总。 */
+#define FOC_TR_DECIM   10U
+#define FOC_TR_N       600U
+
+typedef struct
+{
+    float   w;      /* ω̂ [rad/s]      */
+    float   eps;    /* εn (归一化)      */
+    float   emf;    /* |E| [V]         */
+    float   iqref;  /* Iq_ref_target [A] */
+    float   id;     /* Id [A]          */
+    uint8_t sens;   /* 当拍是否无感     */
+} foc_tr_pt_t;
+
+static foc_tr_pt_t s_tr[FOC_TR_N];
+static uint16_t    s_tr_n;
+static uint8_t     s_tr_on;
+static uint8_t     s_tr_tick;
+static uint8_t     s_tr_ready;
+
+static void FOC_TraceStart(void)
+{
+    s_tr_n     = 0U;
+    s_tr_tick  = 0U;
+    s_tr_on    = 1U;
+    s_tr_ready = 0U;
+}
+
+uint8_t FOC_TraceReady(void)
+{
+    return s_tr_ready;
+}
+
+void FOC_TracePrint(void)
+{
+    static const uint16_t idxs[8] = { 0U, 10U, 20U, 40U, 80U, 160U, 320U, 599U };
+    uint16_t i;
+    float    eps_sum = 0.0f;
+    float    emf_min = 1.0e9f;
+    float    emf_max = -1.0e9f;
+    uint16_t pos_cnt = 0U;
+    uint16_t sens_cnt = 0U;
+
+    s_tr_ready = 0U;
+
+    if (s_tr_n == 0U)
+    {
+        printf("TRACE: no data\r\n");
+        return;
+    }
+
+    for (i = 0U; i < s_tr_n; i++)
+    {
+        if (i < 200U)                     /* 前 100ms */
+        {
+            eps_sum += s_tr[i].eps;
+            if (s_tr[i].eps > 0.5f) { pos_cnt++; }
+        }
+        if (s_tr[i].emf < emf_min) { emf_min = s_tr[i].emf; }
+        if (s_tr[i].emf > emf_max) { emf_max = s_tr[i].emf; }
+        if (s_tr[i].sens != 0U)    { sens_cnt++; }
+    }
+
+    /* 前 100ms 的平均 εn 与正饱和占比：符号就能判断 PLL 是不是推反了 */
+    printf("TRACE n=%u  epsAvg(first100ms)=%d  eps>0.5=%u%%  emf=%d..%dmV  sensOn=%u/%u\r\n",
+           (unsigned)s_tr_n,
+           (int)((eps_sum / 200.0f) * 1000.0f),
+           (unsigned)((pos_cnt * 100U) / 200U),
+           (int)(emf_min * 1000.0f),
+           (int)(emf_max * 1000.0f),
+           (unsigned)sens_cnt,
+           (unsigned)s_tr_n);
+
+    /* ω̂ 轨迹 @ 0/5/10/20/40/80/160/300 ms */
+    printf("TRACE w @0/5/10/20/40/80/160/300ms:");
+    for (i = 0U; i < 8U; i++)
+    {
+        uint16_t k = idxs[i];
+        if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
+        printf(" %d", (int)s_tr[k].w);
+    }
+    printf("\r\n");
+
+    /* εn ×1000 轨迹，同一时间点 */
+    printf("TRACE eps*1000 @same:");
+    for (i = 0U; i < 8U; i++)
+    {
+        uint16_t k = idxs[i];
+        if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
+        printf(" %d", (int)(s_tr[k].eps * 1000.0f));
+    }
+    printf("\r\n");
+
+    /* |E| 与 IqRef/Id 轨迹，同一时间点 */
+    printf("TRACE E(mV) @same:");
+    for (i = 0U; i < 8U; i++)
+    {
+        uint16_t k = idxs[i];
+        if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
+        printf(" %d", (int)(s_tr[k].emf * 1000.0f));
+    }
+    printf("\r\n");
+
+    printf("TRACE IqRef(mA)/Id(mA) @same:");
+    for (i = 0U; i < 8U; i++)
+    {
+        uint16_t k = idxs[i];
+        if (k >= s_tr_n) { k = (uint16_t)(s_tr_n - 1U); }
+        printf(" %d/%d", (int)(s_tr[k].iqref * 1000.0f), (int)(s_tr[k].id * 1000.0f));
+    }
+    printf("\r\n");
+}
+
+/* ================================================================== */
 void FOC_EnterSensorless(void)
 {
     FOC_Handle_t *foc = FOC_GetHandle();
@@ -220,28 +349,42 @@ void FOC_EnterSensorless(void)
     if (foc == NULL) return;
     if (foc->sensorless_en != 0U) return;
 
-    dth = FOC_OBS_GetTheta() - foc->theta_if;
-    while (dth >  FOC_PI) { dth -= FOC_TWO_PI; }
-    while (dth < -FOC_PI) { dth += FOC_TWO_PI; }
-
     /* 1. 锁存 I/f 参数（退回时恢复） */
     foc->freq_if = foc->current_freq;
     foc->iq_if   = foc->Iq_ref_target;
 
-    /* 2. 角度软过渡：从 theta_if 线性过渡到观测角 */
-    foc->theta_blend = -dth;
+    /* 2. 无扰交接：**保留已经收敛的 θ̂**，用软过渡把控制角从 θ_if
+     *    平滑搬到 θ̂，而不是把观测器重置到 θ_if。
+     *
+     * 为什么不能重置：实测 dth 约 1.3rad（≈72°），把 θ̂ 强行拉回 θ_if
+     * 等于给 PLL 一个接近奇点的起点，eps_n 饱和 → 积分器跑飞，
+     * 实测 ω̂ 在 50ms 内就冲到跑飞门限 140Hz。
+     * 保留 θ̂ 则观测器一直是 locked=1 的良好状态，只是控制角平滑追过去。 */
+    dth = FOC_OBS_GetTheta() - foc->theta_if;
+    while (dth >  FOC_PI) { dth -= FOC_TWO_PI; }
+    while (dth < -FOC_PI) { dth += FOC_TWO_PI; }
+
+    foc->theta_blend = -dth;                  /* k=1 时恰好等于 θ_if，连续 */
     foc->blend_cnt   = FOC_OBS_BLEND_TICKS;
 
-    /* 3. 速度环无扰接管，并把目标设为交接时的频率。
-     *    必须开速度环：恒定 Iq 驱动空载电机会无限加速。 */
+    /* 3. 频率锚定 + 速度环。
+     *    前馈 = 2π*speed_target_hz（指令值，不是 ω̂，所以没有正反馈）。
+     *    必须同时开速度环：无感闭环下恒定 Iq 会让空载电机持续加速，
+     *    实测每次都加速到撞跑飞门限（140Hz）才被打回。 */
     foc->speed_intg      = foc->Iq_ref_target;
     foc->speed_target_hz = foc->freq_if;
     foc->speed_loop_en   = 1U;
+
+    /* 交接时 Iq 也要跟着符号走，否则一过切换点转矩就反了 */
+    foc->Iq_ref_target = foc->obs_iq_sign * foc->iq_if;
+    foc->speed_intg    = foc->Iq_ref_target;
 
     foc->sensorless_en = 1U;
     foc->sw_cool       = 0U;
     foc->sw_ok_cnt     = 0U;
     foc->dth_f         = 0.0f;
+
+    FOC_TraceStart();      /* 布防瞬态轨迹：300ms ω̂/εn/|E|/Id */
 }
 
 void FOC_ExitSensorless(void)
@@ -272,7 +415,8 @@ void FOC_ExitSensorless(void)
     foc->speed_loop_en = 0U;
     foc->Iq_ref_target = foc->iq_if;
 
-    foc->theta_if = FOC_OBS_GetTheta();
+    /* 退回 I/f：theta_if 在无感期间每拍都同步成 theta_elec，已经是连续的，
+     * 千万不要再写成 FOC_OBS_GetTheta()——那会把一个失配的观测角硬塞给 I/f。 */
     foc->sw_cool  = FOC_OBS_COOLDOWN_TICKS;   /* 500ms 内不再重切 */
     foc->sw_ok_cnt = 0U;
     foc->dth_f     = 0.0f;
@@ -549,6 +693,14 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
              * 注意：必须走统一的 FOC_ExitSensorless()，否则 speed_loop_en /
              * Iq_ref_target 会残留，电机变成“只有 200mA”的羸弱状态。 */
             const float keep_theta = foc->theta_if;
+            foc->exit_run++;
+            foc->exit_fhat = f_hat;
+            {
+                float d = FOC_OBS_GetTheta() - keep_theta;
+                while (d >  FOC_PI) { d -= FOC_TWO_PI; }
+                while (d < -FOC_PI) { d += FOC_TWO_PI; }
+                foc->exit_dth = d;
+            }
             FOC_ExitSensorless();
             foc->theta_if   = keep_theta;   /* 不用失配的观测角去跩 I/f 角 */
             foc->theta_elec = keep_theta;
@@ -556,7 +708,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
         }
         else
         {
-            float th = FOC_OBS_GetTheta();
+            float th = FOC_OBS_GetTheta() + foc->obs_theta_off;
 
             if (foc->blend_cnt > 0U)
             {
@@ -590,7 +742,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
         if (iq >  FOC_CURRENT_LIMIT_A) { iq =  FOC_CURRENT_LIMIT_A; }
         if (iq < -FOC_CURRENT_LIMIT_A) { iq = -FOC_CURRENT_LIMIT_A; }
 
-        foc->Iq_ref_target = iq;
+        foc->Iq_ref_target = foc->obs_iq_sign * iq;
     }
 
     /* ---- 电流环或开环电压指令 ---- */
@@ -616,13 +768,28 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     FOC_InvPark(foc);
 
     /* ---- 无感观测器：用本拍施加的电压和实测电流更新角度估计 ----
-     * 频率前馈：**只在 I/f 模式**把指令电角速度喂给 PLL，
-     * 否则 PLL 从 ω̂=0 起步、带宽远小于实际频率，永远锁不上。
-     * 切到无感后前馈冻结，由 PLL 积分器自己修正残余误差
-     * （如果继续用 omega_elec，会和 ω̂ 形成正反馈而跑飞）。 */
+     * 频率前馈的取值是本结构的关键：
+     *   I/f 模式   → 用本拍的 omega_elec（就是斜坡指令）
+     *   无感模式  → 用**目标频率** speed_target_hz，**不能用 ω̂**
+     *
+     * 为什么不能用 ω̂：ω̂ 会变成 current_freq → 又当前馈喂回 PLL，
+     * 形成 ω̂→ff→ω̂ 的正反馈。实测 30 秒把 50Hz 推到 782Hz，
+     * ω̂ 一直撞 5000rad/s 上限。
+     *
+     * 为什么不能“冻结”：没有锚点的 PLL 完全靠自己的积分器跑，
+     * 恒定 Iq 下电机会持续加速，PLL 追不上→失锁→被打回 I/f（实测每次都这样）。
+     *
+     * 用目标频率做前馈 = 频率开环、相位闭环：
+     *   - 转速被指令钉死，不会跑飞
+     *   - 角度由 PLL 修正负载角，比纯 I/f 准
+     * 这是这类应用（无位置传感器、频率已知）最稳的结构。 */
     if (foc->sensorless_en == 0U)
     {
         FOC_OBS_SetOmegaFF(foc->omega_elec);
+    }
+    else
+    {
+        FOC_OBS_SetOmegaFF(FOC_TWO_PI * foc->speed_target_hz);
     }
     FOC_OBS_Update(foc->V_alpha, foc->V_beta, foc->I_alpha, foc->I_beta);
 
@@ -679,6 +846,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
             if (foc->sw_ok_cnt >= FOC_OBS_SWITCH_DWELL)
             {
                 FOC_EnterSensorless();
+                foc->sw_cnt++;
                 foc->sw_ok_cnt = 0U;
                 lost_cnt = 0U;
             }
@@ -690,6 +858,9 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
                 if (lost_cnt < 0xFFFFU) { lost_cnt++; }
                 if (lost_cnt > FOC_OBS_LOST_TICKS)   /* 1s 失锁 -> 退回 I/f */
                 {
+                    foc->exit_lost++;
+                    foc->exit_fhat = FOC_OBS_GetOmega() / FOC_TWO_PI;
+                    foc->exit_dth  = foc->dth_f;
                     FOC_ExitSensorless();
                     lost_cnt = 0U;
                 }
@@ -709,5 +880,28 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
 
     /* ---- 计数器 ---- */
     if (foc->sw_cool > 0U) { foc->sw_cool--; }
+
+    /* ---- 切换瞬态采样（每 10 拍 = 0.5ms 一个点）---- */
+    if (s_tr_on != 0U)
+    {
+        if (++s_tr_tick >= FOC_TR_DECIM)
+        {
+            s_tr_tick = 0U;
+            s_tr[s_tr_n].w    = FOC_OBS_GetOmega();
+            s_tr[s_tr_n].eps  = g_obs_eps_n;
+            s_tr[s_tr_n].emf  = g_obs_emf_v;
+            s_tr[s_tr_n].iqref = foc->Iq_ref_target;
+            s_tr[s_tr_n].id   = foc->Id;
+            s_tr[s_tr_n].sens = foc->sensorless_en;
+            s_tr_n++;
+
+            if (s_tr_n >= FOC_TR_N)
+            {
+                s_tr_on    = 0U;
+                s_tr_ready = 1U;
+            }
+        }
+    }
+
     foc->loop_count++;
 }
