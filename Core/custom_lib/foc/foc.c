@@ -302,6 +302,36 @@ void FOC_TracePrint(void)
            (unsigned)sens_cnt,
            (unsigned)s_tr_n);
 
+    /* ---- 密集轨迹：0~200ms，每 2ms 一个点（索引步长 4），用于定位尖峰 ---- */
+    {
+        const uint16_t step = 4U;
+        const uint16_t n    = (s_tr_n < 400U) ? s_tr_n : (uint16_t)400U;
+        uint16_t k, cnt;
+
+        printf("DENSE w(rad/s):\r\n");
+        for (k = 0U, cnt = 0U; k < n; k += step, cnt++)
+        {
+            if ((cnt % 20U) == 0U) { printf(" %ut:", (unsigned)(k / 2U)); }
+            printf(" %d", (int)s_tr[k].w);
+            if ((cnt % 20U) == 19U) { printf("\r\n"); }
+        }
+        printf("\r\nDENSE E(mV)/IqRef(mA):\r\n");
+        for (k = 0U, cnt = 0U; k < n; k += step, cnt++)
+        {
+            if ((cnt % 10U) == 0U) { printf(" %ut:", (unsigned)(k / 2U)); }
+            printf(" %d/%d", (int)(s_tr[k].emf * 1000.0f), (int)(s_tr[k].iqref * 1000.0f));
+            if ((cnt % 10U) == 9U) { printf("\r\n"); }
+        }
+        printf("\r\nDENSE Id(mA):\r\n");
+        for (k = 0U, cnt = 0U; k < n; k += step, cnt++)
+        {
+            if ((cnt % 20U) == 0U) { printf(" %ut:", (unsigned)(k / 2U)); }
+            printf(" %d", (int)(s_tr[k].id * 1000.0f));
+            if ((cnt % 20U) == 19U) { printf("\r\n"); }
+        }
+        printf("\r\n");
+    }
+
     /* ω̂ 轨迹 @ 0/5/10/20/40/80/160/300 ms */
     printf("TRACE w @0/5/10/20/40/80/160/300ms:");
     for (i = 0U; i < 8U; i++)
@@ -365,13 +395,16 @@ void FOC_EnterSensorless(void)
     foc->iq_if   = foc->Iq_ref_target;
 
     /* 2. 无扰交接：**保留已经收敛的 θ̂**，用软过渡把控制角从 θ_if
-     *    平滑搬到 θ̂，而不是把观测器重置到 θ_if。
+     *    平滑搬到 (θ̂ + obs_theta_off)。
      *
-     * 为什么不能重置：实测 dth 约 1.3rad（≈72°），把 θ̂ 强行拉回 θ_if
-     * 等于给 PLL 一个接近奇点的起点，eps_n 饱和 → 积分器跑飞，
-     * 实测 ω̂ 在 50ms 内就冲到跑飞门限 140Hz。
-     * 保留 θ̂ 则观测器一直是 locked=1 的良好状态，只是控制角平滑追过去。 */
-    dth = FOC_OBS_GetTheta() - foc->theta_if;
+     * 为什么不能重置观测器：实测 dth 约 1.3rad（≈72°），把 θ̂ 强行拉回 θ_if
+     * 等于给观测器一个接近奇点的起点，会直接发散。
+     *
+     * 注意：theta_blend 必须把 obs_theta_off 一起算进去！
+     * 控制角用的是 (θ̂ + off)，如果这里只减 (θ̂ - θ_if)，
+     * 切换那一拍控制角就会凭空跳 off（实测 off=1571 时 Id 瞬间 -4224mA）。
+     */
+    dth = (FOC_OBS_GetTheta() + foc->obs_theta_off) - foc->theta_if;
     while (dth >  FOC_PI) { dth -= FOC_TWO_PI; }
     while (dth < -FOC_PI) { dth += FOC_TWO_PI; }
 
@@ -696,13 +729,18 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
         const float f_hat  = w_hat / FOC_TWO_PI;
         const float f_lim  = (FOC_OBS_RUNAWAY_RATIO * foc->freq_if) + FOC_OBS_RUNAWAY_HZ;
 
-        if ((foc->freq_if > 0.0f) && (f_hat > f_lim))
+        if ((foc->blend_cnt == 0U) && (foc->freq_if > 0.0f) && (f_hat > f_lim))
         {
             /* ---- 跑飞保护：观测角失配导致自加速，立即退回 I/f ----
              * 恒定 Iq 驱动空载电机本来就会一直加速，必须靠速度环定住；
              * 速度环没开（或跟不上）时这里兜底，防止撞 ω̂ 上限。
              * 注意：必须走统一的 FOC_ExitSensorless()，否则 speed_loop_en /
-             * Iq_ref_target 会残留，电机变成“只有 200mA”的羸弱状态。 */
+             * Iq_ref_target 会残留，电机变成“只有 200mA”的羸弱状态。
+             *
+             * blend_cnt != 0 时**不武装**：软过渡期间控制角还在从 θ_if
+             * 滑向 θ̂，观测器看到的电压矢量本身在转，ω̂ 会有一次几十毫秒的
+             * 冲高（实测 927→1972rad/s 再回到 940）。那是过渡伪迹不是真跑飞，
+             * 此时允许出口会把本来能稳下来的交接误杀掉。 */
             const float keep_theta = foc->theta_if;
             foc->exit_run++;
             foc->exit_fhat = f_hat;
