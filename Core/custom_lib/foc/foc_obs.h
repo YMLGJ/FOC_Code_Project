@@ -108,6 +108,17 @@ typedef struct
 /** 实现 A：电压模型反电势 + 归一化 PLL（含频率前馈）—— 已验证可用 */
 extern const foc_obs_ops_t FOC_OBS_OPS_VPLL;
 
+/** 实现 B：龙伯格电流观测器（线性，无抖振） */
+extern const foc_obs_ops_t FOC_OBS_OPS_LUEN;
+
+/** 实现 C：滑模观测器（sat 边界层）
+ *  ⚠️ 本项目 Ts/L = 2.5 A/V 偏大，SMO 很难真正进入滑模状态，
+ *  详见 foc_obs_smo.c 文件头注释。 */
+extern const foc_obs_ops_t FOC_OBS_OPS_SMO;
+
+/** 仅 SMO 用：在线调整滑模增益 k [V] 与边界层 phi [A]，观察抖振变化 */
+void FOC_OBS_SMO_SetParam(float k, float phi);
+
 /** 切换观测器实现。切换时会调用新实现的 init()，清掉旧积分。
  *  注意：不要在电机高速运行时随机切换，先 STOP 或降速。 */
 void FOC_OBS_Select(const foc_obs_ops_t *ops);

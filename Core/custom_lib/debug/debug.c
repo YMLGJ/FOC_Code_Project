@@ -383,6 +383,34 @@ static void Debug_CommandTask(void)
     {
         Debug_StatusDump();
     }
+    else if (strncmp(line, "OBS", 3U) == 0)
+    {
+        /* OBS 0 = VPLL（电压模型PLL，默认）
+         * OBS 1 = LUEN（龙伯格，线性无抖振）
+         * OBS 2 = SMO （滑模，sat 边界层）
+         * 运行中切换时内部会 init()，清掉旧积分；建议先降速或 STOP。 */
+        float v = 0.0f;
+        const char *p = line + 3;
+        while (*p == ' ') { p++; }
+        if (*p != '\0') { v = (float)atof(p); }
+
+        if      (v < 0.5f) { FOC_OBS_Select(&FOC_OBS_OPS_VPLL); }
+        else if (v < 1.5f) { FOC_OBS_Select(&FOC_OBS_OPS_LUEN); }
+        else               { FOC_OBS_Select(&FOC_OBS_OPS_SMO);  }
+
+        printf("Observer -> %s\r\n", FOC_OBS_GetOps()->name);
+    }
+    else if (strncmp(line, "SMOA", 4U) == 0)
+    {
+        /* SMOA <k_V> <phi_A>：在线调整 SMO 滑模增益与边界层，用于观察抖振 */
+        char *p  = line + 4;
+        float k   = 1.2f;
+        float phi = 1.0f;
+        k = strtof(p, &p);
+        phi = strtof(p, &p);
+        FOC_OBS_SMO_SetParam(k, phi);
+        printf("SMO k=%dmV phi=%dmA\r\n", (int)(k * 1000.0f), (int)(phi * 1000.0f));
+    }
     else if (strncmp(line, "STOP", 4U) == 0)
     {
         BSP_StopMotor();
