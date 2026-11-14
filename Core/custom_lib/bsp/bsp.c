@@ -148,7 +148,7 @@ void BSP_SetSpeed(float hz)
     FOC_Handle_t *foc = FOC_GetHandle();
 
     if (hz < 0.5f)   { hz = 0.5f; }
-    if (hz > 200.0f) { hz = 200.0f; }
+    if (hz > 600.0f) { hz = 600.0f; }
 
     foc->target_freq = hz;
     foc->ramp_rate   = s_ramp_hz_s;        /* 用统一的斜坡速率，不再写死 3.0 */
@@ -191,7 +191,7 @@ uint8_t BSP_SetSpeedTarget(float hz)
     FOC_Handle_t *foc = FOC_GetHandle();
 
     if (hz < 0.5f)   { hz = 0.5f;   }
-    if (hz > 300.0f) { hz = 300.0f; }
+    if (hz > 600.0f) { hz = 600.0f; }
 
     if (foc->sensorless_en != 0U)
     {

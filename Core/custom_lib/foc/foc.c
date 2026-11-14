@@ -119,7 +119,7 @@ void FOC_StartForcedRotation(FOC_Handle_t *foc,
 
     /* 参数合理性检查 */
     if (target_freq_hz < 0.5f)  target_freq_hz = 0.5f;      // 最低 0.5Hz
-    if (target_freq_hz > 200.0f) target_freq_hz = 200.0f;       // 最高 200Hz
+    if (target_freq_hz > 600.0f) target_freq_hz = 600.0f;       // 上限 600Hz（800Hz 撞 ω̂ 限幅）
 
     if (voltage_v < foc->voltage_min) voltage_v = foc->voltage_min;     // 最低 0.5V
     if (voltage_v > foc->voltage_max) voltage_v = foc->voltage_max;     // 最高 80% Vbus
@@ -146,7 +146,7 @@ void FOC_StartCurrentMode(FOC_Handle_t *foc,
     if (foc == NULL) return;
 
     if (target_freq_hz < 0.5f)  target_freq_hz = 0.5f;
-    if (target_freq_hz > 200.0f) target_freq_hz = 200.0f;
+    if (target_freq_hz > 600.0f) target_freq_hz = 600.0f;
 
     if (iq_ref_a >  FOC_CURRENT_LIMIT_A) iq_ref_a =  FOC_CURRENT_LIMIT_A;
     if (iq_ref_a < -FOC_CURRENT_LIMIT_A) iq_ref_a = -FOC_CURRENT_LIMIT_A;
