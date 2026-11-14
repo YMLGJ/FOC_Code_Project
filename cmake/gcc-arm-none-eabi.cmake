@@ -32,10 +32,18 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -fdata-sections -ffunction-sections -f
 # However, most GCC toolchains do not support this option, which causes a compilation error; for this reason, the feature is disabled by default.
 # set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fcyclomatic-complexity")
 
-set(CMAKE_C_FLAGS_DEBUG "-O0 -g3")
-set(CMAKE_C_FLAGS_RELEASE "-Os -g0")
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g3")
-set(CMAKE_CXX_FLAGS_RELEASE "-Os -g0")
+# Debug 也必须开优化：-O0 下 FOC 中断实测 6689 周期(39.3us)，
+# 占了 20kHz 周期预算(8500)的 79%，40kHz 根本不可能。
+# 改 -O3 后保留 -g3 仍可单步调试（只是行号可能跳）。
+# -fno-math-errno / -fno-signed-zeros 让编译器放心把 x/y 变成 x*(1/y)、
+# 消除 errno 分支；不启用 -ffast-math（它连带 -ffinite-math-only，
+# 会让 sqrt/NaN 保护失效，对观测器不安全）。
+# 若确实要逐行调试 HAL 内部，临时改回 "-Og -g3" 即可。
+set(CMAKE_FOC_OPT_FLAGS "-O3 -fno-math-errno -fno-signed-zeros")
+set(CMAKE_C_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros")
+set(CMAKE_C_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros")
+set(CMAKE_CXX_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros")
 
 set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS} -fno-rtti -fno-exceptions -fno-threadsafe-statics")
 

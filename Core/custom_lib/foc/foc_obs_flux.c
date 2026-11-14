@@ -45,7 +45,8 @@
 #include "foc_obs.h"
 #include "foc_obs_angle.h"   /* 只为切换瞬态诊断导出 g_obs_eps_n / g_obs_emf_v */
 #include "arm_math.h"
-#include <math.h>            /* atan2f */
+#include "foc_fastmath.h"   /* CORDIC 硬件 atan2 / sqrt */
+#include <math.h>            /* atan2f —— 已不用，保留兼容 */
 
 #define FLUX_TWO_PI       6.283185307f
 #define FLUX_PI           3.141592654f
@@ -163,11 +164,11 @@ static void flux_update(float V_a, float V_b, float I_a, float I_b)
         const float lra = s_la - s_L * I_a;
         const float lrb = s_lb - s_L * I_b;
 
-        arm_sqrt_f32(lra * lra + lrb * lrb, &s_mag);
+        s_mag = FM_Mag2(lra, lrb);
 
         if (s_mag > FLUX_MIN)
         {
-            float th_m = atan2f(lrb, lra);       /* 直接就是转子角，无需 ±90° */
+            float th_m = FM_Atan2(lrb, lra);     /* 直接就是转子角，无需 ±90° */
             float d;
 
             while (th_m >= FLUX_TWO_PI) { th_m -= FLUX_TWO_PI; }

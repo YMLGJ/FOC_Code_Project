@@ -7,6 +7,7 @@
 #include "foc_current.h"
 #include "foc_obs.h"
 #include "foc_obs_angle.h"   /* 切换瞬态诊断用 g_obs_eps_n / g_obs_emf_v */
+#include "foc_fastmath.h"    /* CORDIC 硬件 sin/cos/atan2 */
 #include <string.h>
 #include <stdio.h> 
 #include <math.h>
@@ -103,6 +104,9 @@ void FOC_Init(FOC_Handle_t *foc)
 
     /* 保存全局指针 */
     p_foc = foc;
+
+    /* 打开 CORDIC 协处理器时钟（sin/cos/atan2 走硬件） */
+    FM_Init();
 
     printf("FOC_Init: OK, PWM=%uHz, PolePairs=%u\r\n",
            (unsigned)FOC_PWM_FREQ_HZ, (unsigned)foc->pole_pairs);
@@ -473,8 +477,10 @@ void FOC_ExitSensorless(void)
 /* ================================================================== */
 static void FOC_InvPark(FOC_Handle_t *foc)
 {
-    float cos_theta = arm_cos_f32(foc->theta_elec);      // 计算电角度的余弦
-    float sin_theta = arm_sin_f32(foc->theta_elec);     // 计算电角度的正弦
+    /* sin/cos 已在角度更新后用 CORDIC 算好（foc->sin_th / foc->cos_th），
+       这里直接复用，不再重复调用 arm_sin_f32/arm_cos_f32。 */
+    const float cos_theta = foc->cos_th;
+    const float sin_theta = foc->sin_th;
 
     foc->V_alpha = foc->Vd * cos_theta - foc->Vq * sin_theta;       // 计算 α 轴电压
     foc->V_beta  = foc->Vd * sin_theta + foc->Vq * cos_theta;       // 计算 β 轴电压
@@ -546,23 +552,28 @@ static void FOC_SVPWM(FOC_Handle_t *foc)
     half_vbus = foc->Vbus * 0.5f;
     if (half_vbus < 0.1f) half_vbus = 0.1f;  /* 防除零 */
 
-    /* A 相 */
-    duty = (Va / half_vbus + 1.0f) * 0.5f;
-    if      (duty > 1.0f) duty = 1.0f;
-    else if (duty < 0.0f) duty = 0.0f;
-    foc->Ta = duty;
+    /* 先求一次倒数，三相共用 —— 原来是三次 VDIV（每次约 14 周期且阻塞流水） */
+    {
+        const float inv_half_vbus = 1.0f / half_vbus;
 
-    /* B 相 */
-    duty = (Vb / half_vbus + 1.0f) * 0.5f;
-    if      (duty > 1.0f) duty = 1.0f;
-    else if (duty < 0.0f) duty = 0.0f;
-    foc->Tb = duty;
+        /* A 相 */
+        duty = (Va * inv_half_vbus + 1.0f) * 0.5f;
+        if      (duty > 1.0f) duty = 1.0f;
+        else if (duty < 0.0f) duty = 0.0f;
+        foc->Ta = duty;
 
-    /* C 相 */
-    duty = (Vc / half_vbus + 1.0f) * 0.5f;
-    if      (duty > 1.0f) duty = 1.0f;
-    else if (duty < 0.0f) duty = 0.0f;
-    foc->Tc = duty;
+        /* B 相 */
+        duty = (Vb * inv_half_vbus + 1.0f) * 0.5f;
+        if      (duty > 1.0f) duty = 1.0f;
+        else if (duty < 0.0f) duty = 0.0f;
+        foc->Tb = duty;
+
+        /* C 相 */
+        duty = (Vc * inv_half_vbus + 1.0f) * 0.5f;
+        if      (duty > 1.0f) duty = 1.0f;
+        else if (duty < 0.0f) duty = 0.0f;
+        foc->Tc = duty;
+    }
 
     /* 5. 死区补偿 -------------------------------------------------------
      * 电流为正（逆器→电机）时，死区期间由下管二极管续流，输出电压偏低，
@@ -627,6 +638,13 @@ void FOC_UpdatePWM(FOC_Handle_t *foc)
 /*      强拖迭代（在 TIM1 更新中断 HAL 回调中调用，20kHz）             */
 /*      数据流: 角度推进 → 逆Park → SVPWM → CCR 写入                  */
 /* ================================================================== */
+
+/* sin/cos 缓存更新：走 CORDIC 硬件，一次运算同时出 sin 与 cos。 */
+static inline void FOC_UpdateSinCos(FOC_Handle_t *foc)
+{
+    FM_SinCos(foc->theta_elec, &foc->sin_th, &foc->cos_th);
+}
+
 void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
 {
     if (foc == NULL) return;
@@ -636,6 +654,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
      * 3 秒自动退出，避免长时间通直流发热。 */
     if (foc->dc_test_en)
     {
+        FOC_UpdateSinCos(foc);        /* 直流测试不推角度，但 Park 仍需 sin/cos */
         FOC_CurrentSample_ISR(foc);   /* 只测量不控制 */
 
         /* 硬件级保护：DC 测试把直流直接加到绕组（相电阻只有 ~0.1Ω），
@@ -774,6 +793,9 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
             foc->omega_elec   = FOC_TWO_PI * foc->current_freq;
         }
     }
+
+    /* ---- sin/cos 每拍只算一次（CORDIC），下边 Park 与 InvPark 共用 ---- */
+    FOC_UpdateSinCos(foc);
 
     /* ---- 速度环（仅无感模式）----
      * 反馈用 ω̂/2π（无感下 current_freq 就是它，已与过零法核对一致）。

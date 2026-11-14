@@ -385,7 +385,8 @@ void FOC_Current_Read(float *ia, float *ib, float *ic)
 
     ring_u[ring_idx] = adc1_raw[0];
     ring_v[ring_idx] = adc2_raw[0];
-    ring_idx = (uint8_t)((ring_idx + 1U) % 3U);
+    /* 原来是 %3，虽然编译器会优化成乘法，但这里只有一个分支最干净 */
+    ring_idx = (ring_idx == 2U) ? 0U : (uint8_t)(ring_idx + 1U);
 
     const uint16_t raw_u = FOC_Median3(ring_u[0], ring_u[1], ring_u[2]);
     const uint16_t raw_v = FOC_Median3(ring_v[0], ring_v[1], ring_v[2]);
@@ -449,9 +450,10 @@ void FOC_CurrentSample_ISR(FOC_Handle_t *foc)
     foc->I_alpha = ia;
     foc->I_beta  = (ia + 2.0f * ib) * FOC_ONE_OVER_SQRT3;
 
-    /* Park */
-    const float c = arm_cos_f32(foc->theta_elec);
-    const float s = arm_sin_f32(foc->theta_elec);
+    /* Park：sin/cos 由中断里的 CORDIC 算好并缓存（foc->sin_th/cos_th），
+       不再每拍调两次 arm_cos_f32/arm_sin_f32。 */
+    const float c = foc->cos_th;
+    const float s = foc->sin_th;
     foc->Id =  foc->I_alpha * c + foc->I_beta * s;
     foc->Iq = -foc->I_alpha * s + foc->I_beta * c;
 }

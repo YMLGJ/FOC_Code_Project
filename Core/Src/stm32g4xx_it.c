@@ -65,6 +65,13 @@
    超过 3000（≈17.6us）就该优化了，否则 USB 和主循环会被饿死。 */
 volatile uint32_t g_foc_isr_cycles = 0U;
 
+/* 中断耗时平均值（一阶 EMA，τ ≈ 64 拍）。
+ * 为什么需要它：DWT->CYCCNT 是自由运行计数器，只要测量窗口内嵌套了
+ * SysTick / USB CDC 中断，那段时也会被算进去；而 g_foc_isr_cycles 取的是
+ * **最大值**，一次 USB 中断就能把它抬高一两千周期。看平均值才能知道
+ * FOC 本体到底占多少。 */
+volatile uint32_t g_foc_isr_cycles_avg = 0U;
+
 /* VOFA 诊断通道模式，可用 DIAG 命令在线修改（无需重烧） */
 volatile uint8_t g_vofa_diag = FOC_VOFA_RAW_DIAG;
 
@@ -346,6 +353,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         if (isr_cyc > g_foc_isr_cycles)
         {
             g_foc_isr_cycles = isr_cyc;
+        }
+
+        /* 平均值（EMA，整数运算，无浮点开销），剔除嵌套中断的单次尖峰影响 */
+        {
+            int32_t d = (int32_t)isr_cyc - (int32_t)g_foc_isr_cycles_avg;
+            g_foc_isr_cycles_avg = (uint32_t)((int32_t)g_foc_isr_cycles_avg + (d / 64));
         }
 
         /* 中断超时：吃掉周期预算的 97% 以上，主循环就没机会跑了。

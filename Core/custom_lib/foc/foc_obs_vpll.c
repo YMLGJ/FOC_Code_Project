@@ -24,7 +24,8 @@
 #include "foc_obs.h"
 #include "foc_obs_angle.h"   /* 只为切换瞬态诊断导出 g_obs_eps_n / g_obs_emf_v */
 #include "arm_math.h"
-#include <math.h>            /* atan2f */
+#include "foc_fastmath.h"   /* CORDIC 硬件 atan2 / sqrt */
+#include <math.h>            /* atan2f —— 已不用，保留兼容 */
 
 #define OBS_TWO_PI          6.283185307f
 
@@ -171,8 +172,7 @@ static void vpll_update(float V_a, float V_b, float I_a, float I_b)
     s_Eb += OBS_EMF_LPF * (Eb_raw - s_Eb);
 
     /* 3) 反电势幅值 */
-    float emf = 0.0f;
-    arm_sqrt_f32(s_Ea * s_Ea + s_Eb * s_Eb, &emf);
+    float emf = FM_Mag2(s_Ea, s_Eb);
     s_emf = emf;
 
     /* 4) 直接测角与测速（不再用积分型 PLL） */
@@ -181,7 +181,7 @@ static void vpll_update(float V_a, float V_b, float I_a, float I_b)
     if (emf > FOC_OBS_EMF_MIN)
     {
         /* E 向量角，减去 90° 得到转子角 */
-        float th_m = atan2f(s_Eb, s_Ea) - OBS_HALF_PI;
+        float th_m = FM_Atan2(s_Eb, s_Ea) - OBS_HALF_PI;
         float d;
 
         while (th_m >= OBS_TWO_PI) { th_m -= OBS_TWO_PI; }

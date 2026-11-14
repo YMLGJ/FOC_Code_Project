@@ -4,6 +4,7 @@
 #include "foc.h"
 #include "foc_current.h"
 #include "foc_obs.h"
+#include "foc_fastmath.h"     /* CORDIC 自检 */
 #include <stdlib.h>
 #include <string.h>
 #include "usbd_cdc_if.h"
@@ -61,6 +62,7 @@ static void Debug_StatusDump(void)
 {
     FOC_Handle_t *foc = FOC_GetHandle();
     extern volatile uint32_t g_foc_isr_cycles;   /* stm32g4xx_it.c */
+    extern volatile uint32_t g_foc_isr_cycles_avg; /* 平均值，免疫嵌套中断 */
     extern volatile uint32_t g_isr_overrun;      /* stm32g4xx_it.c */
     extern volatile uint8_t  g_foc_init_code;    /* bsp.c */
 
@@ -76,9 +78,9 @@ static void Debug_StatusDump(void)
            (unsigned)FOC_Current_GetOffset(0U),
            (unsigned)FOC_Current_GetOffset(1U),
            (unsigned)FOC_CS_OFFSET_MIN, (unsigned)FOC_CS_OFFSET_MAX);
-    printf("isr=%u overrun=%u mainloop=%u\r\n",
-           (unsigned)g_foc_isr_cycles, (unsigned)g_isr_overrun,
-           (unsigned)g_main_loop_count);
+    printf("isr=%u avg=%u overrun=%u mainloop=%u\r\n",
+           (unsigned)g_foc_isr_cycles, (unsigned)g_foc_isr_cycles_avg,
+           (unsigned)g_isr_overrun, (unsigned)g_main_loop_count);
     {
         uint32_t fc = 0U, fpc = 0U, fcfsr = 0U, fhfsr = 0U, fsp = 0U, fst = 0U;
         Fault_GetRecord(&fc, &fpc, &fcfsr, &fhfsr, &fsp, &fst);
@@ -452,9 +454,15 @@ static void Debug_CommandTask(void)
 
         printf("Observer -> %s\r\n", FOC_OBS_GetOps()->name);
     }
+    else if (strncmp(line, "CORDIC", 6U) == 0)
+    {
+        /* CORDIC：比对硬件 sin/cos/atan2 与参考值。
+         * 必须停机执行 —— 纯计算，不动 PWM，但仍建议 STOP 后再跑。
+         * 用来确认：函数编码、atan2 的 x/y 写入顺序、q1.31 定标。 */
+        FM_SelfTest();
+    }
     else if (strncmp(line, "SMOA", 4U) == 0)
     {
-        /* SMOA <k_V> <phi_A>：在线调整 SMO 滑模增益与边界层，用于观察抖振 */
         char *p  = line + 4;
         float k   = 1.2f;
         float phi = 1.0f;

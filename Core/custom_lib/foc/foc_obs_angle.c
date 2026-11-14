@@ -5,6 +5,7 @@
 
 #include "foc_obs_angle.h"
 #include "foc_obs.h"        /* FOC_OBS_EMF_MIN */
+#include "foc_fastmath.h"   /* CORDIC 硬件 sin/cos / sqrt */
 #include "arm_math.h"
 
 #define ANG_TWO_PI   6.283185307f
@@ -48,13 +49,13 @@ void FOC_OBS_AngleUpdate(foc_obs_angle_t *s, float Ea, float Eb)
     if (s == NULL) { return; }
 
     /* ---- 1) 反电势幅值 ---- */
-    float emf = 0.0f;
-    arm_sqrt_f32(Ea * Ea + Eb * Eb, &emf);
+    float emf = FM_Mag2(Ea, Eb);
     s->emf = emf;
 
     /* ---- 2) 相位误差 ε = -Eα·cosθ̂ - Eβ·sinθ̂ ---- */
-    const float c  = arm_cos_f32(s->theta);
-    const float sn = arm_sin_f32(s->theta);
+    float c  = 0.0f;
+    float sn = 0.0f;
+    FM_SinCos(s->theta, &sn, &c);
     const float eps = -Ea * c - Eb * sn;
 
     /* 归一化后与转速无关，PI 增益不用随速度调整 */

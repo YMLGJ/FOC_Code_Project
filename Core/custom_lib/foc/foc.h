@@ -144,6 +144,12 @@ typedef struct
     float    V_alpha;           /* α 轴电压 [V]                    */
     float    V_beta;            /* β 轴电压 [V]                    */
 
+    /* ---- 三角函数缓存（CORDIC）----
+     * 每拍只在角度更新后算一次，Park 与 InvPark 共用。
+     * 原来两处各调一次 arm_sin_f32/arm_cos_f32，同一角度算了两遍。 */
+    float    sin_th;            /* sin(theta_elec)                 */
+    float    cos_th;            /* cos(theta_elec)                 */
+
     /* ---- SVPWM 输出 ---- */
     float    Ta, Tb, Tc;        /* 三相占空比 [0, 1]               */
     float    Va_sin, Vb_sin, Vc_sin;  /* 零序注入前的三相正弦电压 [V] */
