@@ -8,6 +8,7 @@
 #include "foc_obs.h"
 #include "foc_obs_angle.h"   /* 切换瞬态诊断用 g_obs_eps_n / g_obs_emf_v */
 #include "foc_fastmath.h"    /* CORDIC 硬件 sin/cos/atan2 */
+#include "cycprof.h"         /* 中断分段耗时剖析 */
 #include <string.h>
 #include <stdio.h> 
 #include <math.h>
@@ -42,6 +43,14 @@ void FOC_Init(FOC_Handle_t *foc)
     foc->pwm_period_f = (float)FOC_PWM_PERIOD;  /* 2124.0f       */
     foc->Vbus         = FOC_VBUS_DEFAULT;// 24.0f
     foc->pole_pairs   = FOC_POLE_PAIRS;// 7
+
+    /* SVPWM 每拍要用的两个除法结果，提前算好（Vbus / ARR 运行期不变） */
+    {
+        const float half_vbus = (foc->Vbus > 0.2f) ? (foc->Vbus * 0.5f) : 0.1f;
+
+        foc->inv_half_vbus = 1.0f / half_vbus;
+        foc->dtc_ratio     = (float)FOC_DEADTIME_COUNTS / (2.0f * foc->pwm_period_f);
+    }
 
     /* 默认强拖参数 */
     foc->state            = FOC_STATE_IDLE;
@@ -518,7 +527,6 @@ static void FOC_SVPWM(FOC_Handle_t *foc)
 {
     float Va, Vb, Vc;
     float Vmin, Vmax, Voffset;
-    float half_vbus;
     float duty;
 
     /* 1. αβ → 三相正弦电压 */
@@ -549,12 +557,10 @@ static void FOC_SVPWM(FOC_Handle_t *foc)
     /* 4. 电压 → 占空比 [0, 1]
      *    占空比 = (Vx / (Vbus/2) + 1) / 2
      *    中点电压 Vbus/2 对应 50% 占空比 */
-    half_vbus = foc->Vbus * 0.5f;
-    if (half_vbus < 0.1f) half_vbus = 0.1f;  /* 防除零 */
-
-    /* 先求一次倒数，三相共用 —— 原来是三次 VDIV（每次约 14 周期且阻塞流水） */
+    /* 倒数已在 FOC_Init 预计算（1/(Vbus/2)），三相共用，每拍只做乘法。
+       原来这里是三次 VDIV，每次约 14 周期且阻塞流水。 */
     {
-        const float inv_half_vbus = 1.0f / half_vbus;
+        const float inv_half_vbus = foc->inv_half_vbus;
 
         /* A 相 */
         duty = (Va * inv_half_vbus + 1.0f) * 0.5f;
@@ -581,8 +587,7 @@ static void FOC_SVPWM(FOC_Handle_t *foc)
      * 过零点用线性过渡（而不是硬切符号），否则小电流时补偿会自己抖起来。 */
     if (foc->dtc_en)
     {
-        const float dtc = (float)FOC_DEADTIME_COUNTS /
-                          (2.0f * foc->pwm_period_f);
+        const float dtc = foc->dtc_ratio;   /* 预计算，不再每拍除 */
         const float th  = FOC_DEADTIME_COMP_DB;
 
         foc->Ta += dtc * FOC_CompFactor(foc->Ia, th);
@@ -648,6 +653,8 @@ static inline void FOC_UpdateSinCos(FOC_Handle_t *foc)
 void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
 {
     if (foc == NULL) return;
+
+    CYC_MARK(1);
 
     /* ---- 静态直流矢量测试：三相占空比固定，不经过 SVPWM、不开关 ----
      * 没有死区、没有纹波、没有采样时序问题，是判断相序/极性的唯一无歧义手段。
@@ -795,7 +802,9 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     }
 
     /* ---- sin/cos 每拍只算一次（CORDIC），下边 Park 与 InvPark 共用 ---- */
+    CYC_MARK(2);
     FOC_UpdateSinCos(foc);
+    CYC_MARK(3);
 
     /* ---- 速度环（仅无感模式）----
      * 反馈用 ω̂/2π（无感下 current_freq 就是它，已与过零法核对一致）。
@@ -830,6 +839,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     }
 
     /* ---- 电流环或开环电压指令 ---- */
+    CYC_MARK(4);
     if (foc->current_loop_en)
     {
         FOC_CurrentLoop_ISR(foc);   /* 读 ADC → Clarke/Park → PI → Vd/Vq */
@@ -849,7 +859,9 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     }
 
     /* ---- 逆 Park 变换: dq → αβ ---- */
+    CYC_MARK(5);
     FOC_InvPark(foc);
+    CYC_MARK(6);
 
     /* ---- 无感观测器：用本拍施加的电压和实测电流更新角度估计 ----
      * 频率前馈的取值是本结构的关键：
@@ -876,6 +888,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
         FOC_OBS_SetOmegaFF(FOC_TWO_PI * foc->speed_target_hz);
     }
     FOC_OBS_Update(foc->V_alpha, foc->V_beta, foc->I_alpha, foc->I_beta);
+    CYC_MARK(7);
 
     /* ---- I/f → 闭环的自动切换 -------------------------------------
      * 切换条件（三个都满足）：
@@ -957,10 +970,12 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
     }
 
     /* ---- SVPWM 调制: αβ → 马鞍波占空比 → CCR ---- */
+    CYC_MARK(8);
     FOC_SVPWM(foc);
 
     /* ---- 写入 TIM1 硬件 ---- */
     FOC_UpdatePWM(foc);
+    CYC_MARK(9);
 
     /* ---- 计数器 ---- */
     if (foc->sw_cool > 0U) { foc->sw_cool--; }

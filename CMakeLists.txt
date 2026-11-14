@@ -63,6 +63,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/custom_lib/bsp/bsp.c
     Core/custom_lib/debug/debug.c
     Core/custom_lib/system_m4/sys_m4.c
+    Core/custom_lib/system_m4/cycprof.c
     Core/custom_lib/foc/foc.c
     Core/custom_lib/foc/foc_fastmath.c
     Core/custom_lib/foc/foc_current.c

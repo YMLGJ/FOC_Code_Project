@@ -170,6 +170,10 @@ typedef struct
     float    pwm_period_f;      /* PWM 周期 (float)                */
     uint8_t  pole_pairs;        /* 极对数                          */
 
+    /* ---- SVPWM 预计算常量（避免 20kHz 每拍做 VDIV）---- */
+    float    inv_half_vbus;     /* 1 / (Vbus/2)                    */
+    float    dtc_ratio;         /* 死区占空比 = DTcounts / (2*ARR)  */
+
     /* ---- 运行时计数器 ---- */
     uint32_t loop_count;        /* 电流环迭代次数                  */
 

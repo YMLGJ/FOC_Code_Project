@@ -28,6 +28,7 @@
 #include "foc_current.h"
 #include "foc_obs.h"
 #include "sys_m4.h"
+#include "cycprof.h"     /* 中断分段耗时剖析 */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -71,6 +72,9 @@ volatile uint32_t g_foc_isr_cycles = 0U;
  * **最大值**，一次 USB 中断就能把它抬高一两千周期。看平均值才能知道
  * FOC 本体到底占多少。 */
 volatile uint32_t g_foc_isr_cycles_avg = 0U;
+
+/* 最近一拍的中断总耗时，给 CYCPROF 命令做分段汇总用 */
+volatile uint32_t g_cyc_total = 0U;
 
 /* VOFA 诊断通道模式，可用 DIAG 命令在线修改（无需重烧） */
 volatile uint8_t g_vofa_diag = FOC_VOFA_RAW_DIAG;
@@ -192,6 +196,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     {
         const uint32_t isr_t0 = DWT->CYCCNT;
 
+        CYC_MARK(0);
+
         /* 启动阶段先推进零漂校准（不阻塞主流程），累计满 400 点自动结束 */
         FOC_Current_CalibStep();
 
@@ -208,6 +214,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
             }
 
             extern VOFA_Send_Handle_t VOFA_Handle;
+
+            /* VOFA 只是人看的：Debug_Task 500Hz 才取一次，20kHz 全量更新纯属浪费。
+               降到 5kHz（每 4 拍刷一次）完全够用，省下约 100 周期。 */
+            static uint8_t s_vofa_div = 0U;
+            if (((s_vofa_div++) & 3U) == 0U)
+            {
             VOFA_Handle.fdata[0]  = foc->theta_elec;     /* 电角度          */
             VOFA_Handle.fdata[1]  = foc->V_alpha;        /* Vα 电压指令     */
             VOFA_Handle.fdata[2]  = foc->V_beta;         /* Vβ 电压指令     */
@@ -346,10 +358,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
             VOFA_Handle.fdata[14] = foc->Id;              /* d 轴电流 [A]     */
             VOFA_Handle.fdata[15] = foc->Iq;              /* q 轴电流 [A]     */
+            }   /* end if (5kHz 降采样) */
         }
 
         /* 记录中断本体最长耗时 */
         const uint32_t isr_cyc = DWT->CYCCNT - isr_t0;
+        g_cyc_total = isr_cyc;
         if (isr_cyc > g_foc_isr_cycles)
         {
             g_foc_isr_cycles = isr_cyc;

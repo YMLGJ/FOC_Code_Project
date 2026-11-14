@@ -93,6 +93,14 @@ int main(void)
   SystemClock_Config();
   /* USER CODE BEGIN SysInit */
 
+  /* 打开 ART 加速器：指令/数据缓存 + flash 预取。
+     CubeMX 生成的代码只设了 FLASH_LATENCY，没有开预取；
+     170MHz 下代码全部从 flash 取指，PRFTEN=0 时每取指都要等 wait state，
+     对 20kHz 中断里的密集浮点代码影响很明显。 */
+  __HAL_FLASH_INSTRUCTION_CACHE_ENABLE();
+  __HAL_FLASH_DATA_CACHE_ENABLE();
+  __HAL_FLASH_PREFETCH_BUFFER_ENABLE();
+
     /* 使能 CRS 时钟 */
   __HAL_RCC_CRS_CLK_ENABLE();
 

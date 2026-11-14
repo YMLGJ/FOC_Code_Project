@@ -5,6 +5,7 @@
 #include "foc_current.h"
 #include "foc_obs.h"
 #include "foc_fastmath.h"     /* CORDIC 自检 */
+#include "cycprof.h"           /* 中断分段耗时 */
 #include <stdlib.h>
 #include <string.h>
 #include "usbd_cdc_if.h"
@@ -460,6 +461,27 @@ static void Debug_CommandTask(void)
          * 必须停机执行 —— 纯计算，不动 PWM，但仍建议 STOP 后再跑。
          * 用来确认：函数编码、atan2 的 x/y 写入顺序、q1.31 定标。 */
         FM_SelfTest();
+    }
+    else if (strncmp(line, "CYCPROF", 7U) == 0)
+    {
+        /* CYCPROF        → 打印各段周期数（需先 CYCPROF 1 打开采样）
+         * CYCPROF 1 / 0  → 开关采样
+         * 只在电机运行时有意义（IDLE 态不进控制函数）。 */
+        extern volatile uint32_t g_cyc_total;
+        float v = -1.0f;
+        const char *p = line + 7;
+        while (*p == ' ') { p++; }
+        if (*p != '\0') { v = (float)atof(p); }
+
+        if (v >= 0.0f)
+        {
+            g_cyc_en = (v > 0.5f) ? 1U : 0U;
+            printf("CYCPROF %s\r\n", (g_cyc_en != 0U) ? "ON" : "OFF");
+        }
+        else
+        {
+            CycProf_Print(g_cyc_total);
+        }
     }
     else if (strncmp(line, "SMOA", 4U) == 0)
     {

@@ -40,14 +40,15 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -fdata-sections -ffunction-sections -f
 # 会让 sqrt/NaN 保护失效，对观测器不安全）。
 # 若确实要逐行调试 HAL 内部，临时改回 "-Og -g3" 即可。
 set(CMAKE_FOC_OPT_FLAGS "-O3 -fno-math-errno -fno-signed-zeros")
-set(CMAKE_C_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros")
-set(CMAKE_C_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros")
-set(CMAKE_CXX_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros")
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros")
+set(CMAKE_C_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros -flto")
+set(CMAKE_C_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros -flto")
+set(CMAKE_CXX_FLAGS_DEBUG "-O3 -g3 -fno-math-errno -fno-signed-zeros -flto")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -g0 -fno-math-errno -fno-signed-zeros -flto")
 
 set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS} -fno-rtti -fno-exceptions -fno-threadsafe-statics")
 
 set(CMAKE_EXE_LINKER_FLAGS "${TARGET_FLAGS}")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -flto -O3")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T \"${CMAKE_SOURCE_DIR}/STM32G473xx_FLASH.ld\"")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --specs=nano.specs")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-Map=${CMAKE_PROJECT_NAME}.map -Wl,--gc-sections")
