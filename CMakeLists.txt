@@ -70,6 +70,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/custom_lib/foc/foc_obs_vpll.c
     Core/custom_lib/foc/foc_obs_luen.c
     Core/custom_lib/foc/foc_obs_smo.c
+    Core/custom_lib/foc/foc_obs_flux.c
     ${STM32CUBE_G4_HAL_DIR}/Src/stm32g4xx_hal_adc.c
     ${STM32CUBE_G4_HAL_DIR}/Src/stm32g4xx_hal_adc_ex.c
 )

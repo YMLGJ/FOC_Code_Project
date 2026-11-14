@@ -438,6 +438,7 @@ static void Debug_CommandTask(void)
         /* OBS 0 = VPLL（电压模型PLL，默认）
          * OBS 1 = LUEN（龙伯格，线性无抖振）
          * OBS 2 = SMO （滑模，sat 边界层）
+         * OBS 3 = FLUX（磁链积分，对 V 误差不敏感，推荐无感闭环用）
          * 运行中切换时内部会 init()，清掉旧积分；建议先降速或 STOP。 */
         float v = 0.0f;
         const char *p = line + 3;
@@ -446,7 +447,8 @@ static void Debug_CommandTask(void)
 
         if      (v < 0.5f) { FOC_OBS_Select(&FOC_OBS_OPS_VPLL); }
         else if (v < 1.5f) { FOC_OBS_Select(&FOC_OBS_OPS_LUEN); }
-        else               { FOC_OBS_Select(&FOC_OBS_OPS_SMO);  }
+        else if (v < 2.5f) { FOC_OBS_Select(&FOC_OBS_OPS_SMO);  }
+        else               { FOC_OBS_Select(&FOC_OBS_OPS_FLUX); }
 
         printf("Observer -> %s\r\n", FOC_OBS_GetOps()->name);
     }

@@ -40,6 +40,9 @@ extern "C" {
  * 所以这里只留一个防噪声的下限。 */
 #define FOC_OBS_EMF_MIN     0.05f
 
+/* 观测器采样周期，与 FOC_ISR_PERIOD_US 保持一致 */
+#define FOC_OBS_TS          50.0e-6f
+
 /* 复位计数器：放在 RAM 未用区域，软复位/看门狗复位后保留，硬上电清零。
  * 用来判断“板子是不是在反复复位”。 */
 extern volatile uint32_t g_boot_count;
@@ -115,6 +118,12 @@ extern const foc_obs_ops_t FOC_OBS_OPS_LUEN;
  *  ⚠️ 本项目 Ts/L = 2.5 A/V 偏大，SMO 很难真正进入滑模状态，
  *  详见 foc_obs_smo.c 文件头注释。 */
 extern const foc_obs_ops_t FOC_OBS_OPS_SMO;
+
+/** 观测器实现 D：磁链观测器（损失积分 + 直流补偿）。
+ *  与反电势法（VPLL）输入相同，但先积分再取角，
+ *  对 V 的幅值型误差不敏感 —— 本机 150Hz/3A 下 |E|=0.55V、
+ *  死区误差 0.23V，代数式相位全错，磁链法能大幅改善。 */
+extern const foc_obs_ops_t FOC_OBS_OPS_FLUX;
 
 /** 仅 SMO 用：在线调整滑模增益 k [V] 与边界层 phi [A]，观察抖振变化 */
 void FOC_OBS_SMO_SetParam(float k, float phi);
