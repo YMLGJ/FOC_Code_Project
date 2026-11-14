@@ -247,9 +247,12 @@ static void flux_update(float V_a, float V_b, float I_a, float I_b)
     g_obs_eps_n = eps_n;
     g_obs_emf_v = s_emf;
 
-    /* ---- 8) 锁定判据：磁链够大 + 过零法测到真实频率 + 相位误差小 ---- */
+    /* ---- 8) 锁定判据：磁链够大 + 转速 > 5Hz + 相位误差小 ---- */
     {
-        const uint8_t mag_ok   = ((s_mag > FLUX_MIN) && (s_emf_hz > 5.0f)) ? 1U : 0U;
+        float f_hz = s_omega * 0.15915494f;
+        if (f_hz < 0.0f) { f_hz = -f_hz; }
+
+        const uint8_t mag_ok   = ((s_mag > FLUX_MIN) && (f_hz > 5.0f)) ? 1U : 0U;
         const uint8_t phase_ok = ((eps_n < FLUX_LOCK_MAX) &&
                                   (eps_n > -FLUX_LOCK_MAX)) ? 1U : 0U;
 
@@ -269,7 +272,16 @@ static void flux_update(float V_a, float V_b, float I_a, float I_b)
 static float   flux_get_theta(void)  { return s_theta; }
 static float   flux_get_omega(void)  { return s_omega; }
 static float   flux_get_emf(void)    { return s_emf;   }
-static float   flux_get_emf_hz(void) { return s_emf_hz; }
+
+/* 磁链法里 ω̂ 本身就是由角度微分得到的实测值，直接换算成 Hz。
+ * 原来用 λ_α 过零计数，实测磁链矢量带直流偏置、不穿零，
+ * emfHz 恒为 0 → locked 永远为 0。外部只把这个值当“转速”用，
+ * 所以直接用 |ω̂|/2π 更直接也更可靠。 */
+static float   flux_get_emf_hz(void)
+{
+    float f = s_omega * 0.15915494f;      /* 1/(2π) */
+    return (f < 0.0f) ? -f : f;
+}
 static uint8_t flux_is_locked(void)  { return s_locked; }
 
 /* ------------------------------------------------------------------ */
