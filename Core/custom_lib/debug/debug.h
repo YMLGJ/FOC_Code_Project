@@ -2,8 +2,19 @@
 #define _DEBUG_TASK_H
 
 
-/*vofa的通道数量*/
-#define VOFA_CH_COUNT               16
+/*vofa的通道数量
+ * 原来 16 通道 = 68 字节/帧，500Hz 下就是 34KB/s，
+ * 而且中断里要写 16 个 float。实际只需要看四个量 + 一个可切换诊断量，
+ * 改成 5 通道（24 字节/帧），中断里的写入也从 16 降到 5。
+ *
+ * 通道定义：
+ *   0 = 电角度 θ [rad]
+ *   1 = 当前电频率 [Hz]
+ *   2 = Id [A]
+ *   3 = Iq [A]
+ *   4 = DIAG 选中的诊断量（见 g_vofa_diag 注释）
+ */
+#define VOFA_CH_COUNT               5
 
 #define VOFA_RECV_CH_COUNT               4
 
@@ -22,17 +33,21 @@ typedef struct{
 
 void Debug_Task(void);
 
-/* VOFA 诊断通道模式，可用 DIAG <n> 命令在线切换（无需重新烧录）
- *   0 = Ia / Ib / Ic
- *   1 = ADC 原始值 IU / IV / IW
- *   2 = 中断耗时(CPU周期) / IU原始 / IV原始
- *   3 = 初始化码 / IU零漂 / 保护码
- *   4 = 观测角θ̂ / 实际控制角 / 估算ω̂
- *   5 = 反电势幅值 / 估算ω̂ / 指令ω
- *   6 = 状态机state / 零漂校准OK / 电流环使能
- *   7 = 复位计数 / 命令计数 / 最近命令ID
- *   8 = 故障次数 / 出错PC高16位 / 出错PC低16位（PC = I12*65536 + I13）
- *   9 = CFSR / HFSR / 故障时的FOC状态                       */
+/* VOFA 第 5 个通道（index 4）的诊断量选择，可用 DIAG <n> 在线切换：
+ *   0 = Ia [A]
+ *   1 = ADC 原始值 IU
+ *   2 = 中断耗时（CPU 周期，8500 = 20kHz 满载 / 4250 = 40kHz 满载）
+ *   3 = IU 零漂计数
+ *   4 = 观测角 θ̂ [rad]
+ *   5 = 观测 ω̂ [rad/s]
+ *   6 = 反电势幅值 |E| [V]
+ *   7 = 目标频率 [Hz]
+ *   8 = 故障次数
+ *   9 = CFSR
+ *  10 = 最近命令 ID
+ *  11 = 栈已用量 [B]
+ *  12 = 中断超时计数
+ * 需要更多细节时用 STATUS 文本命令。 */
 extern volatile uint8_t g_vofa_diag;
 
 /* 诊断计数器：判断“命令有没有收到”、“板子有没有在复位” */

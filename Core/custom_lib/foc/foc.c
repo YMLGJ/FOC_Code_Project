@@ -241,7 +241,7 @@ void FOC_Stop(FOC_Handle_t *foc)
  * 切换瞬间的失步发生在几十毫秒内，STATUS 采样(~5Hz)看不到过程。
  * 这里每 10 拍(0.5ms)记一个点，共 600 点 = 300ms，
  * 播完后由主循环调用 FOC_TracePrint() 输出汇总。 */
-#define FOC_TR_DECIM   10U
+#define FOC_TR_DECIM   5U
 #define FOC_TR_N       600U
 
 typedef struct
@@ -915,7 +915,7 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
              *   3. |dth| < 1.5rad（排除锁到 180° 反相点）
              * ---------------------------------------------------- */
             /* dth 单拍抖动很大（观测器 ω̂ 抖动积分到角上），必须先平滑再判据 */
-            foc->dth_f += 0.004f * (dth - foc->dth_f);   /* tau ≈ 12.5ms */
+            foc->dth_f += 0.002f * (dth - foc->dth_f);   /* tau ≈ 12.5ms @40kHz */
 
             const float fz    = FOC_OBS_GetEmfHz();
             const float fband = FOC_OBS_SWITCH_BAND * foc->current_freq;
@@ -935,8 +935,8 @@ void FOC_ForcedRotation_ISR(FOC_Handle_t *foc)
             }
             else
             {
-                /* 泄漏而不是清零：单拍抖动不应该把已累积的 1s 全部作废 */
-                if (foc->sw_ok_cnt > 400U) { foc->sw_ok_cnt -= 400U; }
+                /* 泄漏而不是清零：单拍抖动不应该把已累积的全部作废 */
+                if (foc->sw_ok_cnt > 200U) { foc->sw_ok_cnt -= 200U; }
                 else                       { foc->sw_ok_cnt  = 0U;   }
             }
 

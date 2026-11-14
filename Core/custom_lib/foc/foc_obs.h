@@ -41,7 +41,7 @@ extern "C" {
 #define FOC_OBS_EMF_MIN     0.05f
 
 /* 观测器采样周期，与 FOC_ISR_PERIOD_US 保持一致 */
-#define FOC_OBS_TS          50.0e-6f
+#define FOC_OBS_TS          25.0e-6f
 
 /* 复位计数器：放在 RAM 未用区域，软复位/看门狗复位后保留，硬上电清零。
  * 用来判断“板子是不是在反复复位”。 */

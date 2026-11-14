@@ -76,7 +76,7 @@ extern "C" {
  * 继续往里塞只会把 PI 踢飞，所以直接按量程钳位。 */
 #define FOC_CS_CLAMP_A          20.0f
 /* 零漂校准采样点数：20kHz 下 400 点 ≈ 20ms */
-#define FOC_CS_OFFSET_SAMPLES   400U
+#define FOC_CS_OFFSET_SAMPLES   200U
 
 /* 零漂合理范围：正常 ≈2068（VCC/2 经 1k/2k 分压）。超出这个范围说明
  * 传感器没供电 / AMP 引脚没接 / 分压电阻缺失，此时禁止使能电流环。 */

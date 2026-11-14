@@ -42,7 +42,7 @@
 #define SMO_L_DEFAULT     20.0e-6f   /* 相电感 [H] */
 #define SMO_K_DEFAULT     1.20f      /* 滑模增益 [V]，须 > |E|max */
 #define SMO_PHI_DEFAULT   1.00f      /* 饱和边界层 [A]，越大越平滑 */
-#define SMO_EMF_LPF       0.10f      /* 等效控制量低通（滤滑模抖振） */
+#define SMO_EMF_LPF       0.051f     /* 等效控制量低通（40kHz：1-√(1-0.10)）*/
 
 static float s_R   = SMO_R_DEFAULT;
 static float s_L   = SMO_L_DEFAULT;

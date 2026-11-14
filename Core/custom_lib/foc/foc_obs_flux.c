@@ -55,11 +55,11 @@
 #define FLUX_R_DEFAULT    0.06f       /* 相电阻 [Ω]（万用表实测 U-V 0.12Ω） */
 #define FLUX_L_DEFAULT    20.0e-6f    /* 相电感 [H] */
 
-/* ---- 积分器整定 ---- */
+/* ---- 积分器整定（系数已按 40kHz 重新标定）---- */
 #define FLUX_WC           40.0f       /* 损失积分器截止 [rad/s] */
-#define FLUX_DC_K         6.3e-4f     /* 输入直流估计的一阶系数 ≈ 2π·2Hz·Ts */
-#define FLUX_OMEGA_LPF    0.02f       /* 角速度低通，tau ≈ 2.5ms */
-#define FLUX_ANGLE_K      0.20f       /* 角度一阶跟踪系数 */
+#define FLUX_DC_K         3.15e-4f    /* 输入直流估计 ≈ 2π·2Hz·Ts（40kHz）*/
+#define FLUX_OMEGA_LPF    0.01005f    /* 角速度低通，tau ≈ 2.5ms（40kHz：1-√(1-0.02)）*/
+#define FLUX_ANGLE_K      0.10557f    /* 角度一阶跟踪（40kHz：1-√(1-0.20)）*/
 #define FLUX_MIN          6.0e-5f     /* 磁链幅值下限 [Wb]，以下不测角（纯噪声） */
 #define FLUX_OMEGA_MAX    5000.0f     /* ω̂ 限幅 [rad/s] */
 
@@ -68,7 +68,7 @@
 #define FLUX_LOCK_CYCLES  2000U
 
 /* ---- 过零测频（与 VPLL 一致：500ms 窗口，1Hz 分辨率）---- */
-#define FLUX_ZC_WIN_TICKS 10000U
+#define FLUX_ZC_WIN_TICKS 5000U
 #define FLUX_ZC_MIN       2.0e-5f     /* 磁链幅值小于 20µWb 不计数（纯噪声） */
 
 /* ------------------------------------------------------------------ */

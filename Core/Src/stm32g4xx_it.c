@@ -215,150 +215,38 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
             extern VOFA_Send_Handle_t VOFA_Handle;
 
-            /* VOFA 只是人看的：Debug_Task 500Hz 才取一次，20kHz 全量更新纯属浪费。
-               降到 5kHz（每 4 拍刷一次）完全够用，省下约 100 周期。 */
+            /* VOFA 从 16 通道砍到 5 通道：
+             *   中断里写 16 个 float -> 5 个
+             *   帧长 68B -> 24B，500Hz 下 USB 流量 34KB/s -> 12KB/s
+             * 再叠加 5kHz 降采样（Debug_Task 本身也才 500Hz 取一次）。
+             * 通道：0=θ  1=当前频率  2=Id  3=Iq  4=可切换诊断量 */
             static uint8_t s_vofa_div = 0U;
             if (((s_vofa_div++) & 3U) == 0U)
             {
-            VOFA_Handle.fdata[0]  = foc->theta_elec;     /* 电角度          */
-            VOFA_Handle.fdata[1]  = foc->V_alpha;        /* Vα 电压指令     */
-            VOFA_Handle.fdata[2]  = foc->V_beta;         /* Vβ 电压指令     */
-            VOFA_Handle.fdata[3]  = foc->Ta;             /* A相占空比       */
-            VOFA_Handle.fdata[4]  = foc->Tb;             /* B相占空比       */
-            VOFA_Handle.fdata[5]  = foc->Tc;             /* C相占空比       */
-            VOFA_Handle.fdata[6]  = foc->current_freq;   /* 当前电频率      */
-            VOFA_Handle.fdata[7]  = foc->target_freq;    /* 目标电频率      */
-            VOFA_Handle.fdata[8]  = foc->Va_sin;         /* A相正弦电压(注入前) */
-            VOFA_Handle.fdata[9]  = foc->Vb_sin;         /* B相正弦电压(注入前) */
-            VOFA_Handle.fdata[10] = foc->Vc_sin;         /* C相正弦电压(注入前) */
+                VOFA_Handle.fdata[0] = foc->theta_elec;     /* 电角度 [rad]    */
+                VOFA_Handle.fdata[1] = foc->current_freq;   /* 当前电频率 [Hz] */
+                VOFA_Handle.fdata[2] = foc->Id;             /* d 轴电流 [A]    */
+                VOFA_Handle.fdata[3] = foc->Iq;             /* q 轴电流 [A]    */
 
-            switch (g_vofa_diag)
-            {
-            case 1:
-                VOFA_Handle.fdata[11] = (float)FOC_Current_GetRaw(0U);
-                VOFA_Handle.fdata[12] = (float)FOC_Current_GetRaw(1U);
-                VOFA_Handle.fdata[13] = (float)FOC_Current_GetRaw(2U);
-                break;
-
-            case 2:
-                VOFA_Handle.fdata[11] = (float)g_foc_isr_cycles;   /* 4250 = 25us 满载 */
-                VOFA_Handle.fdata[12] = (float)FOC_Current_GetRaw(0U);
-                VOFA_Handle.fdata[13] = (float)FOC_Current_GetRaw(1U);
-                break;
-
-            case 3:
-            {
-                extern volatile uint8_t g_foc_init_code;   /* 定义在 bsp.c */
-                extern volatile uint8_t g_foc_trip_code;   /* 定义在 foc_current.c */
-                VOFA_Handle.fdata[11] = (float)g_foc_init_code;
-                VOFA_Handle.fdata[12] = (float)FOC_Current_GetOffset(0U);
-                VOFA_Handle.fdata[13] = (float)g_foc_trip_code;
-                break;
+                /* CH4：可切换诊断量，映射表见 debug.h */
+                switch (g_vofa_diag)
+                {
+                case 0:  VOFA_Handle.fdata[4] = foc->Ia; break;
+                case 1:  VOFA_Handle.fdata[4] = (float)FOC_Current_GetRaw(0U); break;
+                case 2:  VOFA_Handle.fdata[4] = (float)g_foc_isr_cycles; break;
+                case 3:  VOFA_Handle.fdata[4] = (float)FOC_Current_GetOffset(0U); break;
+                case 4:  VOFA_Handle.fdata[4] = FOC_OBS_GetTheta(); break;
+                case 5:  VOFA_Handle.fdata[4] = FOC_OBS_GetOmega(); break;
+                case 6:  VOFA_Handle.fdata[4] = FOC_OBS_GetEmf(); break;
+                case 7:  VOFA_Handle.fdata[4] = foc->target_freq; break;
+                case 8:  VOFA_Handle.fdata[4] = (float)((g_fault_rec.magic == FAULT_MAGIC) ? g_fault_rec.count : 0U); break;
+                case 9:  VOFA_Handle.fdata[4] = (float)((g_fault_rec.magic == FAULT_MAGIC) ? g_fault_rec.cfsr : 0U); break;
+                case 10: VOFA_Handle.fdata[4] = (float)g_last_cmd; break;
+                case 11: VOFA_Handle.fdata[4] = (float)g_stack_used; break;
+                case 12: VOFA_Handle.fdata[4] = (float)(g_isr_overrun % 100000U); break;
+                default: VOFA_Handle.fdata[4] = 0.0f; break;
+                }
             }
-
-            case 4:
-                VOFA_Handle.fdata[11] = FOC_OBS_GetTheta();        /* 观测角 θ̂ [rad] */
-                VOFA_Handle.fdata[12] = foc->theta_elec;           /* 控制角 [rad]   */
-                VOFA_Handle.fdata[13] = FOC_OBS_GetOmega();        /* 估算 ω̂ [rad/s] */
-                break;
-
-            case 5:
-                VOFA_Handle.fdata[11] = FOC_OBS_GetEmf();          /* 反电势幅值 [V] */
-                VOFA_Handle.fdata[12] = FOC_OBS_GetOmega();        /* 估算 ω̂ [rad/s] */
-                VOFA_Handle.fdata[13] = FOC_TWO_PI * foc->current_freq;  /* 指令 ω */
-                break;
-
-            case 6:
-                VOFA_Handle.fdata[11] = (float)foc->state;              /* 0=IDLE 1=RAMPING 2=RUNNING 3=FAULT */
-                VOFA_Handle.fdata[12] = (float)FOC_Current_CalibOk();   /* 1=零漂校准OK，START 才允许 */
-                VOFA_Handle.fdata[13] = (float)foc->current_loop_en;    /* 1=电流环使能 */
-                break;
-
-            case 7:
-                VOFA_Handle.fdata[11] = (float)g_boot_count;   /* 复位计数：一直变大 = 板子在复位 */
-                VOFA_Handle.fdata[12] = (float)g_cmd_count;    /* 收到的命令行总数 */
-                VOFA_Handle.fdata[13] = (float)g_last_cmd;     /* 1=DIAG 9=START 10=STOP 0=其他 */
-                break;
-
-            case 8:
-                /* 故障次数 / 出错PC高16位 / 出错PC低16位
-                 * 实际 PC = I12 * 65536 + I13
-                 * 例：I12=2049(0x801)、I13=43981(0xABCD) → PC = 0x0801ABCD */
-                if (g_fault_rec.magic == FAULT_MAGIC)
-                {
-                    VOFA_Handle.fdata[11] = (float)g_fault_rec.count;
-                    VOFA_Handle.fdata[12] = (float)((g_fault_rec.pc >> 16) & 0xFFFFU);
-                    VOFA_Handle.fdata[13] = (float)(g_fault_rec.pc & 0xFFFFU);
-                }
-                else
-                {
-                    VOFA_Handle.fdata[11] = 0.0f;
-                    VOFA_Handle.fdata[12] = 0.0f;
-                    VOFA_Handle.fdata[13] = 0.0f;
-                }
-                break;
-
-            case 9:
-                /* CFSR / HFSR / 出错时的 FOC 状态 */
-                if (g_fault_rec.magic == FAULT_MAGIC)
-                {
-                    VOFA_Handle.fdata[11] = (float)g_fault_rec.cfsr;
-                    VOFA_Handle.fdata[12] = (float)g_fault_rec.hfsr;
-                    VOFA_Handle.fdata[13] = (float)g_fault_rec.foc_state;
-                }
-                else
-                {
-                    VOFA_Handle.fdata[11] = 0.0f;
-                    VOFA_Handle.fdata[12] = 0.0f;
-                    VOFA_Handle.fdata[13] = 0.0f;
-                }
-                break;
-
-            case 10:
-                /* 一次性看清"刚才那条命令发生了什么"（g_last_cmd 现在是 sticky 的，
-                 * DIAG 自己不会覆盖它）：
-                 *   I11 = 最近命令ID（9=START成功 11=START被拒 12=CAL成功 13=CAL失败）
-                 *   I12 = 初始化/校准码（0=正常 8=DMA失败 9=零漂不合理）
-                 *   I13 = 状态机state（0=IDLE 1=RAMPING 2=RUNNING 3=FAULT） */
-                {
-                    extern volatile uint8_t g_foc_init_code;   /* 定义在 bsp.c */
-                    VOFA_Handle.fdata[11] = (float)g_last_cmd;
-                    VOFA_Handle.fdata[12] = (float)g_foc_init_code;
-                    VOFA_Handle.fdata[13] = (float)foc->state;
-                }
-                break;
-
-            case 11:
-                /* 栈水位：
-                 *   I11 = 已用栈字节数
-                 *   I12 = 剩余栈字节数（小于 300 就该担忧了）
-                 *   I13 = 中断最长耗时（CPU周期，4250 = 25us 满载）
-                 * 注意：这两个值是 Debug_Task 缓存过来的，中断里只读变量。 */
-                VOFA_Handle.fdata[11] = (float)g_stack_used;
-                VOFA_Handle.fdata[12] = (float)g_stack_free;
-                VOFA_Handle.fdata[13] = (float)g_foc_isr_cycles;
-                break;
-
-            case 12:
-                /* 主循环是否还活着：
-                 *   I11 = 中断超时次数（>0 且持续增长 = 中断吃满了 CPU）
-                 *   I12 = 中断最长耗时（CPU周期，4250 = 25us 满载）
-                 *   I13 = 主循环计数（每秒应增约 500；不涨 = 主循环被饿死） */
-                VOFA_Handle.fdata[11] = (float)(g_isr_overrun % 100000U);
-                VOFA_Handle.fdata[12] = (float)g_foc_isr_cycles;
-                VOFA_Handle.fdata[13] = (float)(g_main_loop_count % 100000U);
-                break;
-
-            default:
-                VOFA_Handle.fdata[11] = foc->Ia;
-                VOFA_Handle.fdata[12] = foc->Ib;
-                VOFA_Handle.fdata[13] = foc->Ic;
-                break;
-            }
-
-            VOFA_Handle.fdata[14] = foc->Id;              /* d 轴电流 [A]     */
-            VOFA_Handle.fdata[15] = foc->Iq;              /* q 轴电流 [A]     */
-            }   /* end if (5kHz 降采样) */
         }
 
         /* 记录中断本体最长耗时 */

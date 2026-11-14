@@ -30,7 +30,7 @@
 #define LUEN_R_DEFAULT    0.06f      /* 相电阻 [Ω]，万用表实测 */
 #define LUEN_L_DEFAULT    20.0e-6f   /* 相电感 [H] */
 #define LUEN_G_DEFAULT    0.30f      /* 电流误差反馈增益 [Ω] */
-#define LUEN_EMF_LPF      0.25f      /* 反电势估计低通 */
+#define LUEN_EMF_LPF      0.134f     /* 反电势估计低通（40kHz：1-√(1-0.25)）*/
 
 static float s_R = LUEN_R_DEFAULT;
 static float s_L = LUEN_L_DEFAULT;

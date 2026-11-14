@@ -27,14 +27,14 @@ extern volatile float g_obs_eps_n;
 extern volatile float g_obs_emf_v;
 
 /* ---- 共享整定参数（20 kHz 下） ---- */
-#define OBS_ANG_TS            50.0e-6f    /* 与 FOC_ISR_PERIOD_US 一致 */
+#define OBS_ANG_TS            25.0e-6f    /* 与 FOC_ISR_PERIOD_US 一致（40kHz）*/
 #define OBS_ANG_OMEGA_MAX     5000.0f     /* ω̂ 上下限，≈800Hz 电频率 */
 #define OBS_ANG_PLL_KP        80.0f       /* 归一化误差的 PLL 增益 */
 #define OBS_ANG_PLL_KI        6400.0f     /* Kp/Ki 决定 ωn≈80rad/s、ζ≈0.5 */
 #define OBS_ANG_INTG_MAX      600.0f      /* 积分限幅（只需覆盖前馈残差） */
 #define OBS_ANG_LOCK_SIN_MAX  0.25f       /* |εn| 小于此值算相位对齐 */
 #define OBS_ANG_LOCK_CYCLES   2000U       /* 连续 2000 拍(100ms)才算锁定 */
-#define OBS_ANG_ZC_WIN_TICKS  10000U      /* 过零统计窗口 500ms → 1Hz 分辨率 */
+#define OBS_ANG_ZC_WIN_TICKS  5000U       /* 过零统计窗口 125ms @40kHz */
 #define OBS_ANG_ZC_MIN_EMF    0.020f      /* 幅值小于 20mV 不计数（纯噪声） */
 
 /** 角度提取器状态。每个观测器实现各自持有一个实例。 */

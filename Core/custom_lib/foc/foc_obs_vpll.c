@@ -30,7 +30,7 @@
 #define OBS_TWO_PI          6.283185307f
 
 /* 中断周期：与 foc.h 的 FOC_ISR_PERIOD_US 保持一致（20kHz -> 50us） */
-#define OBS_TS              50.0e-6f
+#define OBS_TS              25.0e-6f
 
 /* 电角速度上下限：5000 rad/s ≈ 800Hz 电频率，够用了 */
 #define OBS_OMEGA_MAX       5000.0f
@@ -47,7 +47,7 @@
 
 /* 反电势低通系数：20kHz 下 alpha=0.15 → 截止 ≈550Hz，
  * 对 50Hz 反电势的相位滞后只有 5°，可以不做相位补偿 */
-#define OBS_EMF_LPF         0.15f
+#define OBS_EMF_LPF         0.078f
 
 /* 锁定判定 */
 #define OBS_LOCK_SIN_MAX    0.25f     /* |sin(θ-θ̂)| 小于此值算相位对齐 */
@@ -93,7 +93,7 @@ static float    s_emf_hz   = 0.0f;
 static float    s_th_prev   = 0.0f;    /* 上一拍实测角（用于微分） */
 static uint8_t  s_has_meas  = 0U;      /* 0 = 尚未捕获到实测角 */
 
-#define OBS_ZC_WIN_TICKS  10000U      /* 500ms @ 20kHz -> 1Hz 分辨率 */
+#define OBS_ZC_WIN_TICKS  5000U      /* 125ms @ 40kHz */
 #define OBS_ZC_MIN_EMF    0.020f     /* 幅值小于 20mV 不计数（纯噪声） */
 
 /* ===== 直接角度测量（取代积分型 PLL） =====
@@ -111,7 +111,7 @@ static uint8_t  s_has_meas  = 0U;      /* 0 = 尚未捕获到实测角 */
 #define OBS_PI            3.1415927f
 #define OBS_HALF_PI       1.5707963f
 #define OBS_ANGLE_K       0.20f      /* 一阶跟踪系数 */
-#define OBS_OMEGA_LPF     0.02f      /* 角速度低通，tau ≈ 2.5ms */
+#define OBS_OMEGA_LPF     0.01005f   /* 角速度低通，tau ≈ 2.5ms @40kHz */
 
 /* ------------------------------------------------------------------ */
 /* ------------------------------------------------------------------ */

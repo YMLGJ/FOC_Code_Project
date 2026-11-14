@@ -17,16 +17,18 @@ extern "C" {
 #endif
 
 /* ======================== 电机 & 硬件参数 ======================== */
-/* PWM 40kHz：中心对齐，TIM1 时钟 170MHz -> ARR = 170e6/(2*40000) - 1 ≈ 2124
- * 相对 20kHz 的收益：低电感航模电机的电流纹波直接减半，
- * 电流传感器(CC6920 ±20A)不再长期饱和。 */
-/* PWM 从 40kHz 降到 20kHz。
- * 原因：实测 40kHz 下控制中断耗时 4953 周期 > 4250 周期预算（170MHz/40kHz），
- * CPU 被中断吃满 100%，主循环彻底停摆（printf/VOFA/命令全部卡死）。
- * 20kHz 下预算 8500 周期，余量充足；代价只是电流纹波略大一点。 */
-#define FOC_PWM_PERIOD          4248u       /* TIM1 ARR, 中心对齐 20kHz     */
-#define FOC_PWM_FREQ_HZ         20000u      /* PWM 频率 20kHz               */
-#define FOC_ISR_PERIOD_US       50u         /* 中断周期 = 1/20000 = 50us    */
+/* PWM 40kHz：中心对齐，TIM1 时钟 170MHz -> ARR = 170e6/(2*40000) = 2124
+ * 相对 20kHz 的收益：L=20µH 的低电感航模电机，电流纹波
+ *   ΔI_pp = Vbus*D(1-D)/(L*fs)
+ *   20kHz -> 15A 峰峰（3A 指令下的反馈全是噪声）
+ *   40kHz -> 7.5A
+ * 代价：死区压降误差翻倍（0.226V -> 0.45V），对无感观测器是负面的。
+ *
+ * 前提：中断耗时 2569 周期 = 15.1us，40kHz 预算 4250 周期，占 60%。
+ * 所有“拍数”型常量已按 40kHz 等比换算，保持时间常数不变。 */
+#define FOC_PWM_PERIOD          2124u       /* TIM1 ARR, 中心对齐 40kHz     */
+#define FOC_PWM_FREQ_HZ         40000u      /* PWM 频率 40kHz               */
+#define FOC_ISR_PERIOD_US       25u         /* 中断周期 = 1/40000 = 25us    */
 
 /* 速度环整定（只在无感闭环模式生效）
  * 反馈 = ω̂/2π（PLL 锁频，实测与过零法一致），输出 Iq_ref_target。
@@ -52,10 +54,10 @@ extern "C" {
  * 原来设 1800 会在 200Hz 以上直接挡住切换，放宽到 2.6（149°），
  * 与 π=3.14 仍留 0.54 rad 余量。 */
 #define FOC_OBS_SWITCH_DTH      2.60f
-#define FOC_OBS_BLEND_TICKS     6000U       /* 软过渡 6000 拍 = 300ms @20kHz */
+#define FOC_OBS_BLEND_TICKS     3000U       /* 软过渡 3000 拍 = 75ms @40kHz（1/4 中断周期，但角度过渡本只需 50ms）*/
 
 /* 退回 I/f 后的重切冷却：防止“切换↔退回”来回振动。 */
-#define FOC_OBS_COOLDOWN_TICKS  10000U      /* 10000 拍 = 500ms @20kHz */
+#define FOC_OBS_COOLDOWN_TICKS  5000U       /* 5000 拍 = 125ms @40kHz */
 
 /* 无感跑飞保护：现在无感模式下频率前馈锚在 speed_target_hz 上，
  * 真正的跑飞已经不可能发生，这个门限只当最后的保险网，不要设太紧，
@@ -65,12 +67,12 @@ extern "C" {
 
 /* 失锁宽容：刚切过去时 PLL 还要建立积分器，头几百毫秒 eps 偏大是正常的。
  * 200ms 就退回太急（实测每次都在 200ms 的时间点上被打回 I/f）。 */
-#define FOC_OBS_LOST_TICKS      20000U      /* 20000 拍 = 1s @20kHz */
+#define FOC_OBS_LOST_TICKS      10000U      /* 10000 拍 = 250ms @40kHz */
 
 /* 切换驻留判据：条件连续成立 1 秒才切。
  * 比“观测器自称 locked”可靠得多——locked 会在噪声下振摄，
  * 而 emfHz（过零计数，不依赖任何模型）对不上就永远不切。 */
-#define FOC_OBS_SWITCH_DWELL    20000U      /* 20000 拍 = 1s @20kHz */
+#define FOC_OBS_SWITCH_DWELL    10000U      /* 10000 拍 = 250ms @40kHz */
 #define FOC_OBS_SWITCH_BAND     0.25f       /* emfHz 与指令频率容差 ±25% */
 #define FOC_POLE_PAIRS          7u          /* 极对数（按实际电机修改！）   */
 #define FOC_VBUS_DEFAULT        24.0f       /* 默认母线电压 [V]             */
