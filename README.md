@@ -31,6 +31,7 @@
 ## 📌 当前状态 / Current Status
 
 > **详细文档：**
+> - 📄 [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md) —— 技术成果总结、关键实测数据、无感根因与下一步路线
 > - 📄 [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) —— 已实测的硬件参数、完整命令手册、`STATUS`/`DIAG` 字段解码、环境陷阱
 > - 📄 [`docs/DEBUG_LOG.md`](docs/DEBUG_LOG.md) —— 12 个真实缺陷的完整根因与定位方法
 
